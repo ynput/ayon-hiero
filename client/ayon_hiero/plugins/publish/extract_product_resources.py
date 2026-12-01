@@ -15,25 +15,14 @@ class ExtractProductResources(
 ):
     """Render additional representations of a plate product.
 
-    Profiles from `hiero/publish/ExtractProductResources/profiles` match
-    the publishing task. Each output of the matching profile is rendered
+    Each output of the matching profile from settings is rendered
     from the clip's source range with Hiero's exporter, retimes are not
-    baked. Other product base types are not processed.
-
-    Without a matching profile nothing is rendered and the clip's original
-    media, collected by ayon-core's `CollectOTIOProductResources`, is
-    published. A matching profile without outputs is a settings error.
-    With a profile the original media representation is replaced, unless
+    baked. Without a matching profile the clip's original media is
+    published, with one it is replaced unless
     `keep_original_representation` is enabled.
 
-    With Hiero's UI the renders run in the export queue and a modal dialog
-    shows which clip and output renders and how far the publish is, with
-    a button to cancel it.
-
-    The order is the one of the Flame and Resolve plugins: after the
-    collectors, before ayon-core's `ExtractOTIOTrimmingVideo`
-    (ExtractorOrder), which skips without a 'trim' tagged representation,
-    and before `ExtractReview` (ExtractorOrder + 0.02), so a rendered
+    Runs before `ExtractOTIOTrimmingVideo` (ExtractorOrder) and
+    `ExtractReview`, so it does not delete their representations and an
     output tagged 'review' becomes reviewable.
     """
 
@@ -65,8 +54,7 @@ class ExtractProductResources(
 
         outputs = profile.get("outputs") or []
         if not outputs:
-            # The settings refuse such a profile; overrides saved before
-            # can still have one
+            # Refuse legacy profiles that could be saved without "outputs"
             raise PublishError(
                 "The matching profile of 'Extract Product Resources' has no "
                 "output definitions.",
