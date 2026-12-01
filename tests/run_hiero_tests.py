@@ -205,59 +205,32 @@ def _kill_process_group(process):
         pass
 
 
-# Tools the test fixtures use: environment variable and executable name
+# Tools the test fixtures use: environment variable, executable name and the
+# ayon-core function that finds it (with `ayon run` they are not on PATH)
 TOOLS = (
-    ("OIIOTOOL", "oiiotool"),
-    ("FFMPEG", "ffmpeg"),
-    ("FFPROBE", "ffprobe"),
+    ("OIIOTOOL", "oiiotool", "get_oiio_tool_args"),
+    ("FFMPEG", "ffmpeg", "get_ffmpeg_tool_args"),
+    ("FFPROBE", "ffprobe", "get_ffmpeg_tool_args"),
 )
 
 
-def _ayon_tools():
-    """Paths of the oiiotool, ffmpeg and ffprobe that ayon-core provides.
-
-    With `ayon run` the tools come from the AYON launcher's addons through
-    ayon-core and are usually not on PATH. Without ayon-core this returns
-    an empty dict.
-    """
-    try:
-        from ayon_core.lib import get_ffmpeg_tool_args, get_oiio_tool_args
-    except Exception:
-        return {}
-
-    getters = {
-        "oiiotool": get_oiio_tool_args,
-        "ffmpeg": get_ffmpeg_tool_args,
-        "ffprobe": get_ffmpeg_tool_args,
-    }
-    tools = {}
-    for env_name, name in TOOLS:
-        try:
-            args = getters[name](name)
-        except Exception:
-            continue
-        # The fixtures run one executable, not a wrapper with arguments
-        if args and len(args) == 1 and os.path.isfile(args[0]):
-            tools[env_name] = args[0]
-    return tools
-
-
 def _set_tools(env):
-    """Point the fixtures to the tools, AYON's when PATH has none.
-
-    Variables set by the user win, then ayon-core's tools, then PATH.
-    """
-    for env_name, path in _ayon_tools().items():
-        env.setdefault(env_name, path)
-    for env_name, name in TOOLS:
+    """Point the fixtures to the tools: yours, then ayon-core's, then PATH."""
+    try:
+        import ayon_core.lib as core_lib
+    except ImportError:
+        core_lib = None
+    for env_name, name, getter in TOOLS:
+        if core_lib and not env.get(env_name):
+            try:
+                env[env_name] = getattr(core_lib, getter)(name)[0]
+            except Exception:  # not found: PATH is the last try
+                pass
         path = env.get(env_name) or shutil.which(name, path=env.get("PATH"))
         if path:
             _log(f"{name}: {path}")
         else:
-            _log(
-                f"{name} not found (set {env_name}): the tests that need it"
-                " are skipped."
-            )
+            _log(f"{name} not found (set {env_name}): its tests are skipped.")
 
 
 def run(executable, test_paths, pytest_args, timeout):
