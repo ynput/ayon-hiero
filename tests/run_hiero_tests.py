@@ -276,6 +276,11 @@ def run(executable, test_paths, pytest_args, timeout):
         }
     )
     _set_tools(env)
+    # An OCIO config from the shell or the AYON environment (ACES, studio)
+    # lacks the names the tests use (`sRGB`, `Gamma1.8`): run Hiero with its
+    # own default config.
+    if env.pop("OCIO", None):
+        _log("OCIO environment variable removed for the Hiero run.")
     command = [executable, "--hiero", "-q", "--script", BOOTSTRAP]
     _log("Starting: " + " ".join(command))
     hiero_output = open(os.path.join(run_dir, "hiero.log"), "w")
