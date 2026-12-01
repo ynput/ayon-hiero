@@ -3,6 +3,10 @@
 The dialog is application modal: the timeline and the publisher can not be
 changed while a clip renders, but they keep painting. It implements
 `rendering.RenderProgress`, so it is passed to `render_track_item`.
+
+The bars are ayon-core's `AYProgressBar` (ayon-core 1.10.4 and newer), so the
+dialog looks like AYON's own tools. Older ayon-core, or a Qt binding it does
+not work with, falls back to Qt's `QProgressBar`.
 """
 
 import time
@@ -16,6 +20,40 @@ def has_gui() -> bool:
     return isinstance(
         QtWidgets.QApplication.instance(), QtWidgets.QApplication
     )
+
+
+_BAR_RANGE = 1000
+
+
+class _ProgressBar:
+    """A progress bar of ayon-core's AYON style, or Qt's as a fallback."""
+
+    def __init__(self, parent: QtWidgets.QWidget):
+        self._ay_bar = None
+        try:
+            from ayon_core.ui.components import AYProgressBar
+
+            self._ay_bar = AYProgressBar(parent, maximum=_BAR_RANGE)
+            self.widget = self._ay_bar
+        except Exception:  # old ayon-core, or no AYON style for this Qt
+            self._ay_bar = None
+            self.widget = QtWidgets.QProgressBar(parent)
+            self.widget.setRange(0, _BAR_RANGE)
+
+    def set_value(self, fraction: float) -> None:
+        """Show how far it is, 0 to 1."""
+        value = int(max(0.0, min(1.0, fraction)) * _BAR_RANGE)
+        if self._ay_bar is not None:
+            self._ay_bar.set_value(value)
+        else:
+            self.widget.setValue(value)
+
+    def set_cancelling(self) -> None:
+        """Colour the AYON bar as a warning, Qt's keeps its look."""
+        if self._ay_bar is not None:
+            from ayon_core.ui.components import ProgressBarState
+
+            self._ay_bar.set_state(ProgressBarState.Warning)
 
 
 def _format_seconds(seconds: float) -> str:
@@ -55,11 +93,9 @@ class RenderProgressDialog(QtWidgets.QDialog):
         self._clip_label = QtWidgets.QLabel(self)
         self._output_label = QtWidgets.QLabel(self)
         self._frames_label = QtWidgets.QLabel(self)
-        self._output_bar = QtWidgets.QProgressBar(self)
-        self._output_bar.setRange(0, 1000)
+        self._output_bar = _ProgressBar(self)
         self._total_label = QtWidgets.QLabel(self)
-        self._total_bar = QtWidgets.QProgressBar(self)
-        self._total_bar.setRange(0, 1000)
+        self._total_bar = _ProgressBar(self)
         self._cancel_button = QtWidgets.QPushButton("Cancel", self)
         self._cancel_button.clicked.connect(self.cancel)
 
@@ -73,11 +109,11 @@ class RenderProgressDialog(QtWidgets.QDialog):
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self._clip_label)
         layout.addWidget(self._output_label)
-        layout.addWidget(self._output_bar)
+        layout.addWidget(self._output_bar.widget)
         layout.addWidget(self._frames_label)
         layout.addSpacing(8)
         layout.addWidget(self._total_label)
-        layout.addWidget(self._total_bar)
+        layout.addWidget(self._total_bar.widget)
         layout.addLayout(buttons)
 
     def start_output(
@@ -129,14 +165,14 @@ class RenderProgressDialog(QtWidgets.QDialog):
         if self._cancelled:
             frames = "Cancelling…"
         self._frames_label.setText(frames)
-        self._output_bar.setValue(int(progress * 1000))
+        self._output_bar.set_value(progress)
 
         total = (self._outputs_done + progress) / self._output_count
         self._total_label.setText(
             f"Publish: {self._outputs_done} of {self._output_count}"
             " outputs rendered"
         )
-        self._total_bar.setValue(int(total * 1000))
+        self._total_bar.set_value(total)
 
     def is_cancelled(self) -> bool:
         return self._cancelled
@@ -144,6 +180,8 @@ class RenderProgressDialog(QtWidgets.QDialog):
     def cancel(self):
         self._cancelled = True
         self._cancel_button.setEnabled(False)
+        self._output_bar.set_cancelling()
+        self._total_bar.set_cancelling()
         self._frames_label.setText("Cancelling…")
 
     def reject(self):
