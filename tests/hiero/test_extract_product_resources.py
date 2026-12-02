@@ -435,6 +435,7 @@ def recording_dialog(monkeypatch):
 
     RecordingDialog.created = []
     RecordingDialog.cancel = False
+    monkeypatch.setattr(render_progress, "has_gui", lambda: True)
     monkeypatch.setattr(
         render_progress, "RenderProgressDialog", RecordingDialog
     )

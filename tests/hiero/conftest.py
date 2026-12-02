@@ -396,3 +396,15 @@ def plate_instance(tmp_path):
         return instance
 
     return _plate_instance
+
+
+@pytest.fixture(autouse=True)
+def no_progress_dialog(monkeypatch):
+    """Publish without the progress dialog.
+
+    The real dialog takes the keyboard focus, and a key pressed in another
+    app (Escape, Return) cancels the render of a test that is running.
+    """
+    from ayon_hiero.api import render_progress
+
+    monkeypatch.setattr(render_progress, "has_gui", lambda: False)
