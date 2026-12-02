@@ -49,8 +49,9 @@ tests/hiero/bootstrap.py`. The bootstrap adds the paths from
 `HIERO_TEST_PATHS` to `sys.path`, runs pytest with the arguments from
 `HIERO_PYTEST_ARGS` (Nuke takes some flags after `--script` as its own),
 writes pytest's output to the log the runner prints, stops the Frame
-Server and exits with pytest's exit code. Without stopping the Frame
-Server its worker processes keep running after Hiero exits.
+Server and writes pytest's exit code to a result file. The runner ends
+Hiero when the file appears (an exit from inside Hiero made Nuke 17.0 on
+Windows report a crash) and returns that exit code.
 
 The runner starts Hiero with Nuke's `nuke-default` OCIO config, whatever
 `OCIO` is set to: the tests use its `sRGB` and `Gamma` colorspaces, and

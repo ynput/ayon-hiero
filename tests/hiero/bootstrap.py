@@ -9,8 +9,10 @@ environment, because Nuke takes some flags after `--script` as its own:
                        Python's stdout to the console
     HIERO_TEST_RESULT  JSON file with the pytest exit code
 
-Hiero is closed with `os._exit()`, after the Frame Server is stopped.
-Otherwise its worker processes keep running.
+The Frame Server is stopped and the result file written last: the runner
+ends Hiero when the file appears. `os._exit()` here made Nuke 17.0 on Windows
+report a crash on every exit, and quitting Hiero from Python asks to save the
+test projects.
 """
 
 import json
@@ -66,7 +68,6 @@ def main():
                 json.dump({"exitcode": exitcode}, stream)
         if log_stream:
             log_stream.flush()
-        os._exit(exitcode)
 
 
 main()

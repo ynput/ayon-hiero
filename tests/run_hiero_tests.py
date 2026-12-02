@@ -251,6 +251,21 @@ def _nuke_default_ocio(executable):
     return None
 
 
+def _stop_hiero(process):
+    """End Hiero and its worker processes after the tests ran.
+
+    From outside: `os._exit()` inside Hiero makes Nuke 17.0 on Windows
+    report a crash on every exit.
+    """
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            capture_output=True,
+        )
+    else:
+        process.kill()
+
+
 def run(executable, test_paths, pytest_args, timeout):
     os.makedirs(RESULTS_DIR, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="hiero_tests_")
@@ -293,6 +308,9 @@ def run(executable, test_paths, pytest_args, timeout):
     try:
         while process.poll() is None:
             position = _stream_log(log_path, position)
+            if os.path.exists(result_path):
+                _stop_hiero(process)
+                break
             if time.time() > deadline:
                 _log(f"Timed out after {timeout} s, stopping Hiero.")
                 process.kill()
