@@ -52,6 +52,10 @@ writes pytest's output to the log the runner prints, stops the Frame
 Server and exits with pytest's exit code. Without stopping the Frame
 Server its worker processes keep running after Hiero exits.
 
+The runner starts Hiero with Nuke's `nuke-default` OCIO config, whatever
+`OCIO` is set to: the tests use its `sRGB` and `Gamma` colorspaces, and
+Nuke 17 starts with an ACES 2.0 config that has none of them.
+
 The test media is an EXR sequence 1001-1100 whose red channel holds
 `(frame - 1000) / 1000`, so tests check which source frame was rendered
 into which output frame (`source_frame` fixture). A JUnit report goes to

@@ -233,6 +233,24 @@ def _set_tools(env):
             _log(f"{name} not found (set {env_name}): its tests are skipped.")
 
 
+def _nuke_default_ocio(executable):
+    """Nuke's `nuke-default` OCIO config, the one the tests assume.
+
+    Nuke 17 starts Hiero with an ACES 2.0 config that has no `sRGB`,
+    `Gamma1.8` or `Gamma2.2`, so renders fail with "Invalid LUT selected".
+    """
+    folder = os.path.dirname(os.path.abspath(executable))
+    config = os.path.join("OCIOConfigs", "configs", "nuke-default")
+    for root in (
+        os.path.join(folder, "plugins"),  # Windows, Linux
+        os.path.join(os.path.dirname(folder), "Resources"),  # macOS app
+    ):
+        path = os.path.join(root, config, "config.ocio")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def run(executable, test_paths, pytest_args, timeout):
     os.makedirs(RESULTS_DIR, exist_ok=True)
     run_dir = tempfile.mkdtemp(prefix="hiero_tests_")
@@ -249,11 +267,15 @@ def run(executable, test_paths, pytest_args, timeout):
         }
     )
     _set_tools(env)
-    # An OCIO config from the shell or the AYON environment (ACES, studio)
-    # lacks the names the tests use (`sRGB`, `Gamma1.8`): run Hiero with its
-    # own default config.
-    if env.pop("OCIO", None):
-        _log("OCIO environment variable removed for the Hiero run.")
+    # Not the config of the shell, AYON or Nuke 17's default (ACES 2.0): the
+    # tests use colorspaces of the `nuke-default` config
+    env.pop("OCIO", None)
+    default_ocio = _nuke_default_ocio(executable)
+    if default_ocio:
+        env["OCIO"] = default_ocio
+        _log(f"OCIO: {default_ocio}")
+    else:
+        _log("OCIO: nuke-default config not found, using Hiero's default.")
     command = [executable, "--hiero", "-q", "--script", BOOTSTRAP]
     _log("Starting: " + " ".join(command))
     hiero_output = open(os.path.join(run_dir, "hiero.log"), "w")
