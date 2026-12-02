@@ -53,6 +53,10 @@ Server and writes pytest's exit code to a result file. The runner ends
 Hiero when the file appears (an exit from inside Hiero made Nuke 17.0 on
 Windows report a crash) and returns that exit code.
 
+While the tests run, Hiero's own UI does not answer (they run on its main
+thread). A small "AYON Hiero tests" window shows which test runs and how
+many failed, and the terminal prints each result as it comes.
+
 The runner starts Hiero with Nuke's `nuke-default` OCIO config, whatever
 `OCIO` is set to: the tests use its `sRGB` and `Gamma` colorspaces, and
 Nuke 17 starts with an ACES 2.0 config that has none of them.
