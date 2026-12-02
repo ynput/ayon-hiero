@@ -54,8 +54,10 @@ Hiero when the file appears (an exit from inside Hiero made Nuke 17.0 on
 Windows report a crash) and returns that exit code.
 
 While the tests run, Hiero's own UI does not answer (they run on its main
-thread). A small "AYON Hiero tests" window shows which test runs and how
-many failed, and the terminal prints each result as it comes.
+thread). A small "AYON Hiero tests" window, made of ayon-core's AYON
+widgets (ayon-core 1.10.4 and newer), stays in front of Hiero and shows
+which test runs and how many failed; the terminal prints each result as
+it comes.
 
 The runner starts Hiero with Nuke's `nuke-default` OCIO config, whatever
 `OCIO` is set to: the tests use its `sRGB` and `Gamma` colorspaces, and

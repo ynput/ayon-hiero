@@ -39,13 +39,44 @@ def _stop_frame_server():
         traceback.print_exc()
 
 
+def _keep_above(window, parent):
+    """Keep `window` in front of Hiero's main window, not of other apps.
+
+    macOS orders a Qt window with a parent on its own, so Hiero's main
+    window covers it when it comes forward: attach it as a child window,
+    which always stays above its parent. Windows and Linux keep a window
+    above the window that owns it.
+    """
+    if sys.platform != "darwin" or parent is None:
+        return
+    import ctypes
+    import ctypes.util
+
+    objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+    objc.sel_registerName.restype = ctypes.c_void_p
+    objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    send = ctypes.CFUNCTYPE(
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+    )(("objc_msgSend", objc))
+    add_child = ctypes.CFUNCTYPE(
+        None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
+    )(("objc_msgSend", objc))
+    ns_window = objc.sel_registerName(b"window")
+    child = send(int(window.winId()), ns_window)
+    owner = send(int(parent.winId()), ns_window)
+    if child and owner:
+        selector = objc.sel_registerName(b"addChildWindow:ordered:")
+        add_child(owner, selector, child, 1)  # NSWindowAbove
+
+
 class ProgressWindow:
     """Pytest plugin: a small Hiero window with the progress of the run.
 
     The tests run on Hiero's main thread, so its UI does not answer until
-    they end; this window repaints after every test. It takes no keyboard
-    focus. It also flushes the log after every test, so the terminal shows
-    each result as it comes, not one line per test file.
+    they end; this window repaints after every test. It is built from
+    ayon-core's AYON widgets and takes no keyboard focus. Without them
+    (ayon-core older than 1.10.4) there is no window. It also flushes the
+    log after every test, so the terminal shows each result as it comes.
     """
 
     def __init__(self):
@@ -58,22 +89,31 @@ class ProgressWindow:
         self.total = len(session.items)
         try:
             import hiero.ui
+            from ayon_core.ui.components import (
+                AYFrame,
+                AYLabel,
+                AYProgressBar,
+                AYVBoxLayout,
+            )
             from qtpy import QtCore, QtWidgets
 
-            window = QtWidgets.QWidget(hiero.ui.mainWindow(), QtCore.Qt.Window)
+            main_window = hiero.ui.mainWindow()
+            window = QtWidgets.QWidget(main_window, QtCore.Qt.Window)
             window.setWindowFlag(QtCore.Qt.WindowDoesNotAcceptFocus)
             window.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
             window.setWindowTitle("AYON Hiero tests")
             window.setMinimumWidth(480)
-            self.status = QtWidgets.QLabel(window)
-            self.bar = QtWidgets.QProgressBar(window)
-            self.bar.setRange(0, max(1, self.total))
-            self.current = QtWidgets.QLabel(window)
+            frame = AYFrame(window, bg=True, margin=12)
+            self.status = AYLabel(frame, bold=True)
+            self.bar = AYProgressBar(frame, maximum=max(1, self.total))
+            self.current = AYLabel(frame, dim=True)
             self.current.setTextFormat(QtCore.Qt.PlainText)
-            layout = QtWidgets.QVBoxLayout(window)
+            layout = AYVBoxLayout(frame, margin=0, spacing=8)
             for widget in (self.status, self.bar, self.current):
                 layout.addWidget(widget)
+            AYVBoxLayout(window, margin=0).addWidget(frame)
             window.show()
+            _keep_above(window, main_window)
             self.window = window
         except Exception:
             traceback.print_exc()
@@ -94,16 +134,23 @@ class ProgressWindow:
     def _update(self, nodeid):
         if self.window is None:
             return
+        from ayon_core.ui.components import ProgressBarState
         from qtpy import QtWidgets
 
         status = f"Test {self.done} of {self.total}"
+        state = ProgressBarState.Normal
         if self.failed:
             status += f", {len(self.failed)} failed (see the terminal)"
+            state = ProgressBarState.Error
+        elif self.done == self.total:
+            state = ProgressBarState.Success
         self.status.setText(status)
-        self.bar.setValue(self.done)
+        self.bar.set_value(self.done)
+        self.bar.set_state(state)
         self.current.setText(nodeid.split("/")[-1])
+        if sys.platform != "darwin":
+            self.window.raise_()  # above Hiero windows opened since
         QtWidgets.QApplication.processEvents()
-
 
 def main():
     exitcode = 3
