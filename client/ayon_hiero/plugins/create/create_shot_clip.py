@@ -732,7 +732,7 @@ OTIO file.
                             "handleEnd": sub_instance_data["handleEnd"],
                             "frameStart": workfileFrameStart,
                             "frameEnd": (
-                                workfileFrameStart + track_item_duration),
+                                workfileFrameStart + track_item_duration - 1),
                             "clipIn": track_item.timelineIn(),
                             "clipOut": track_item.timelineOut(),
                             "clipDuration": track_item_duration,
@@ -955,7 +955,7 @@ OTIO file.
                 "handleEnd": sub_instance_data["handleEnd"],
                 "frameStart": workfileFrameStart,
                 "frameEnd": (workfileFrameStart +
-                    track_item_duration),
+                    track_item_duration - 1),
                 "clipIn": track_item.timelineIn(),
                 "clipOut": track_item.timelineOut(),
                 "clipDuration": track_item_duration,
