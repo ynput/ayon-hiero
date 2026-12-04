@@ -50,4 +50,5 @@ def test_frame_instance_without_folder_entity(make_shot):
     (instance,) = context
     assert instance.data["productName"] == "frameMain"
     assert instance.data["folderPath"] == "/shots/sh010"
+    assert instance.data["task"] == "edit"
     assert instance.data["frames"] == [FRAME]

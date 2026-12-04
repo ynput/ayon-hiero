@@ -143,6 +143,7 @@ class CollectFrameTagInstances(pyblish.api.ContextPlugin):
                 "family": product_base_type,
                 "families": [product_base_type, "frame"],
                 "folderPath": product_data["folderPath"],
+                "task": self._context.data["task"],
                 "productName": name,
                 "format": product_data["format"],
                 "frames": product_data["frames"]
