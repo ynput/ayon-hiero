@@ -1,7 +1,7 @@
 from typing import Dict, List, Any
 
 from ayon_core.pipeline.create import CreatedInstance, CreatorError
-from ayon_core.lib import BoolDef, AbstractAttrDef
+from ayon_core.lib import BoolDef, AbstractAttrDef, MaterialSymbolsIcon
 
 from ayon_hiero.api import plugin, tags, lib, constants
 
@@ -25,7 +25,7 @@ class CreateEditorialPackage(plugin.HieroCreator):
     label = "Editorial Package"
     product_base_type = "editorial_pkg"
     product_type = product_base_type
-    icon = "camera"
+    icon = MaterialSymbolsIcon("movie_edit")
     defaults = ["Main"]
 
     # Editorial_Pkg export relies on QuickExport feature
