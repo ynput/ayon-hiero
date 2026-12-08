@@ -949,3 +949,80 @@ def test_validate_task_not_on_shot(clip_products, product_base_type):
     with pytest.raises(PublishValidationError, match="'paint'") as error:
         _validate(instance)
     assert "`compositing`" in error.value.description
+
+
+# --- Task created by the publish ---
+
+
+def test_task_entity_of_task_created_by_publish(monkeypatch):
+    """A new task on an existing shot gets to the version of the product.
+
+    'ExtractHierarchyToAYON' creates the task, but fills the task entity
+    only of instances without a folder entity.
+    """
+    import ayon_api
+    import pyblish.api
+
+    queries = []
+
+    def _get_tasks(project_name, folder_ids=None, **_kwargs):
+        queries.append(sorted(folder_ids))
+        return [
+            {
+                "id": "task-id",
+                "name": "Imgest",
+                "taskType": "Generic",
+                "folderId": "shot-id",
+            }
+        ]
+
+    monkeypatch.setattr(ayon_api, "get_tasks", _get_tasks)
+    plugin = load_publish_plugin(
+        "extract_clip_task_entity.py", "ExtractClipTaskEntity"
+    )
+
+    context = pyblish.api.Context()
+    context.data["projectName"] = "ayon_tests"
+    context.data["projectEntity"] = {
+        "name": "ayon_tests",
+        "taskTypes": [{"name": "Generic", "shortName": "gen"}],
+    }
+    shot_folder = {"id": "shot-id", "path": "/shots/sq01/sh010"}
+    existing_task = {"id": "existing-id", "name": "imgest"}
+
+    def _add(name, product_base_type, **data):
+        instance = context.create_instance(name)
+        instance.data.update(
+            {
+                "productBaseType": product_base_type,
+                "folderEntity": shot_folder,
+                "task": "imgest",
+                "taskEntity": None,
+                "anatomyData": {},
+            }
+        )
+        instance.data.update(data)
+        return instance
+
+    created = [_add(name, name) for name in ("plate", "audio", "effect")]
+    shot = _add("shot", "shot")
+    with_task = _add("withTask", "plate", taskEntity=existing_task)
+    no_folder = _add("noFolder", "plate", folderEntity=None)
+    missing = _add("missing", "plate", task="paint")
+    no_task = _add("noTask", "plate", task=None)
+
+    plugin().process(context)
+
+    # One query for all products
+    assert queries == [["shot-id"]]
+    for instance in created:
+        assert instance.data["taskEntity"]["id"] == "task-id"
+        assert instance.data["anatomyData"]["task"] == {
+            "name": "Imgest",
+            "type": "Generic",
+            "short": "gen",
+        }
+    assert with_task.data["taskEntity"] is existing_task
+    for instance in (shot, no_folder, missing, no_task):
+        assert instance.data["taskEntity"] is None
+        assert instance.data["anatomyData"] == {}
