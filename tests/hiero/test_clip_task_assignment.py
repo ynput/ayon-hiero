@@ -611,21 +611,114 @@ def test_collect_restores_task(create_module, timeline, server_tasks):
     assert server_tasks.queries == [[shot["folderPath"]]]
 
 
-def test_removed_task_tag_keeps_task(create_module, timeline):
+def _pick_task(creator, instance, task_name):
+    """The user picks the task in the publisher, then it is saved."""
+    instance.creator_attributes["task"] = task_name
+    product_creator = creator.create_context.creators[
+        instance.creator_identifier
+    ]
+    # The stub context sends no events: send the one of the publisher
+    product_creator._on_value_change(
+        {
+            "changes": [
+                {
+                    "instance": instance,
+                    "changes": {"creator_attributes": {"task": task_name}},
+                }
+            ]
+        }
+    )
+    product_creator.update_instances([(instance, None)])
+
+
+def _collect_plate(create_module, task_assignment):
+    """Open the publisher again and return the collected plate."""
+    creator = make_clip_creator(create_module, task_assignment)
+    creator.collect_instances()
+    (plate,) = products(creator.create_context.instances, PLATE_ID)
+    return plate
+
+
+def test_collect_assigns_task_by_new_settings(create_module, timeline):
+    # Created with the settings off, then the settings are turned on
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    add_task_tag(item, "generic", "Generic")
+    (plate,) = products(run_create(make_clip_creator(create_module)), PLATE_ID)
+    assert plate.creator_attributes["task"] == ""
+
+    plate = _collect_plate(
+        create_module,
+        {
+            "enabled": True,
+            "profiles": [
+                _profile(product_base_types=["plate"], task_types=["Generic"])
+            ],
+        },
+    )
+    assert plate.creator_attributes["task"] == "generic"
+
+
+def test_collect_assigns_task_of_new_tag(create_module, timeline):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
+
+    add_task_tag(item, "compositing", "Compositing")
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
+    assert plate.creator_attributes["task"] == "compositing"
+
+
+def test_collect_settings_off_unassigns_task(create_module, timeline):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
+
+    plate = _collect_plate(create_module, {"enabled": False, "profiles": []})
+    assert plate.creator_attributes["task"] == ""
+
+
+def test_removed_task_tag_unassigns_task(create_module, timeline):
     item = timeline.add_clip(timeline.add_track("V1"), "sh010")
     tag = add_task_tag(item, "compositing", "Compositing")
     run_create(make_clip_creator(create_module, COMP_AND_EDIT))
 
     item.removeTag(tag)
-    creator = make_clip_creator(create_module, COMP_AND_EDIT)
-    creator.collect_instances()
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
+    assert plate.creator_attributes["task"] == ""
+    assert task_items(plate) == [("", "< No task >")]
 
-    (plate,) = products(creator.create_context.instances, PLATE_ID)
+
+def test_picked_task_kept_without_task_tag(create_module, timeline):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    tag = add_task_tag(item, "compositing", "Compositing")
+    edit_tag = add_task_tag(item, "edit", "Edit")
+    creator = make_clip_creator(create_module, COMP_AND_EDIT)
+    (plate,) = products(run_create(creator), PLATE_ID)
     assert plate.creator_attributes["task"] == "compositing"
+    _pick_task(creator, plate, "edit")
+
+    item.removeTag(tag)
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
+    assert plate.creator_attributes["task"] == "edit"
+
+    # The picked task stays also when its tag is gone
+    item.removeTag(edit_tag)
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
+    assert plate.creator_attributes["task"] == "edit"
     assert task_items(plate) == [
         ("", "< No task >"),
-        ("compositing", "compositing (not on the shot)"),
+        ("edit", "edit (not on the shot)"),
     ]
+
+
+def test_picked_no_task_kept(create_module, timeline):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    creator = make_clip_creator(create_module, COMP_AND_EDIT)
+    (plate,) = products(run_create(creator), PLATE_ID)
+    _pick_task(creator, plate, "")
+
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
+    assert plate.creator_attributes["task"] == ""
 
 
 def _add_legacy_tag(track_item, folder_path):

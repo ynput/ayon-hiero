@@ -23,6 +23,11 @@ _CONTENT_ID = "hiero_sub_products"
 # Cleared when the instances are collected or created again.
 _EXISTING_TASKS = task_assignment.ExistingTasksCache()
 
+# Instance data key set when the user picks the task of a plate or audio.
+# Without it the task follows the 'task_assignment' settings: it is
+# assigned again when the instances are collected.
+_TASK_PICKED_KEY = "taskPickedByUser"
+
 
 # Shot attributes
 CLIP_ATTR_DEFS = [
@@ -267,9 +272,6 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
         self.create_context.add_value_changed_callback(self._on_value_change)
 
     def _on_value_change(self, event):
-        if self.product_base_type != "plate":
-            return
-
         for item in event["changes"]:
             instance = item["instance"]
             if (
@@ -280,10 +282,14 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
 
             changes = item["changes"].get("creator_attributes", {})
 
-            attr_defs = instance.creator_attributes.attr_defs
+            # The user picked the task: keep it when collected again
+            if "task" in changes and not instance.get(_TASK_PICKED_KEY):
+                instance[_TASK_PICKED_KEY] = True
 
-            if "review" not in changes:
+            if self.product_base_type != "plate" or "review" not in changes:
                 continue
+
+            attr_defs = instance.creator_attributes.attr_defs
 
             review_value = changes["review"]
             reviewable_source = next(
@@ -901,12 +907,12 @@ OTIO file.
         return instances
 
     def _get_default_task(self, creator, shot_track_item, instance_data):
-        """Task of a new plate or audio by the 'task_assignment' settings.
+        """Task of a plate or audio by the 'task_assignment' settings.
 
         Args:
             creator (_HieroInstanceClipCreatorBase): Creator of the product.
             shot_track_item (hiero.core.TrackItem): Clip of the shot.
-            instance_data (dict): Data of the new instance.
+            instance_data (dict): Data of the instance.
 
         Returns:
             str: Task name, empty when no task is assigned.
@@ -915,21 +921,62 @@ OTIO file.
         if not settings or not settings.get("enabled"):
             return task_assignment.NO_TASK
 
+        product_base_type = (
+            instance_data.get("productBaseType")
+            or creator.product_base_type
+        )
         tasks = creator.get_clip_tasks(
-            shot_track_item, instance_data["folderPath"])
+            shot_track_item, instance_data.get("folderPath"))
         task_name = task_assignment.get_default_task(
             tasks,
             settings,
-            product_base_type=instance_data["productBaseType"],
-            product_type=instance_data["productType"],
+            product_base_type=product_base_type,
+            product_type=instance_data.get("productType") or product_base_type,
             variant=instance_data.get("variant") or "",
             logger=self.log,
         )
         self.log.debug(
-            f"Default task of {instance_data['label']}: '{task_name}'"
+            f"Default task of {instance_data.get('label')}: '{task_name}'"
             f" from tasks {list(tasks)}"
         )
         return task_name
+
+    def _assign_default_task(self, creator_id, data, track_item):
+        """Assign the task by the settings unless the user picked it.
+
+        Run on the stored data of a plate or audio before its instance is
+        collected: a task tag dropped since, or settings changed since,
+        apply to it.
+
+        Args:
+            creator_id (str): Creator of the instance.
+            data (dict): Instance data, its creator attributes are updated.
+            track_item (hiero.core.TrackItem): Clip of the instance.
+        """
+        if creator_id not in (
+            EditorialPlateInstanceCreator.identifier,
+            EditorialAudioInstanceCreator.identifier,
+        ):
+            return
+        if data.get(_TASK_PICKED_KEY):
+            return
+
+        # Shots are collected first: the shot's clip has the task tags
+        shot_track_item = track_item
+        parent_id = data.get("parent_instance_id")
+        parent = None
+        if parent_id:
+            parent = self.create_context.get_instance_by_id(parent_id)
+        if parent is not None:
+            shot_track_item = (
+                parent.transient_data.get("track_item") or track_item
+            )
+
+        creator = self.create_context.creators[creator_id]
+        creator_attributes = data.setdefault("creator_attributes", {})
+        creator_attributes["task"] = self._get_default_task(
+            creator, shot_track_item, data
+        )
 
     def _create_and_add_instance(self, data, creator_id,
             track_item, instances):
@@ -950,6 +997,8 @@ OTIO file.
             creator_attributes["publish_effects"] = (
                 "publish_effects" if publish_effects else "ignore_effects"
             )
+
+        self._assign_default_task(creator_id, data, track_item)
 
         creator = self.create_context.creators[creator_id]
         instance = creator.create(data, track_item=track_item)
@@ -1144,6 +1193,8 @@ OTIO file.
                     }
                 }
             )
+            self._assign_default_task(
+                sub_creator_id, sub_instance_data, track_item)
 
             instance = creator.create(
                 sub_instance_data, track_item=track_item)
