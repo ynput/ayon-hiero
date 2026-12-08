@@ -84,6 +84,11 @@ class CollectPlate(pyblish.api.InstancePlugin):
                 " Please ensure it is set and enabled."
             )
 
+        # Task picked in the creator, the shot folder only without one
+        instance.data["task"] = (
+            instance.data["creator_attributes"].get("task") or None
+        )
+
         if track_item is not None:
             clip_colorspace = track_item.sourceMediaColourTransform()
 
