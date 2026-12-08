@@ -41,33 +41,42 @@ class WorkfileColorspaceSettings(BaseSettingsModel):
     """
 
     ocioConfigName: str = SettingsField(
+        "",
         title="OpenColorIO Config",
         description="Switch between OCIO configs",
         enum_resolver=ocio_configs_switcher_enum,
         conditional_enum=True
     )
     workingSpace: str = SettingsField(
+        "",
         title="Working Space"
     )
     viewerLut: str = SettingsField(
+        "",
         title="Viewer"
     )
     thumbnailLut: str = SettingsField(
+        "",
         title="Thumbnails"
     )
     monitorOutLut: str = SettingsField(
+        "",
         title="Monitor Out"
     )
     eightBitLut: str = SettingsField(
+        "",
         title="8-bit Files"
     )
     sixteenBitLut: str = SettingsField(
+        "",
         title="16-bit Files"
     )
     logLut: str = SettingsField(
+        "",
         title="Log Files"
     )
     floatLut: str = SettingsField(
+        "",
         title="Floating Point Files"
     )
 

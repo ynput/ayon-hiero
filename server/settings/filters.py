@@ -14,7 +14,7 @@ class PublishGUIFilterItemModel(BaseSettingsModel):
 
 class PublishGUIFiltersModel(BaseSettingsModel):
     _layout = "compact"
-    name: str = SettingsField(title="Name")
+    name: str = SettingsField("", title="Name")
     value: list[PublishGUIFilterItemModel] = SettingsField(
         default_factory=list
     )
