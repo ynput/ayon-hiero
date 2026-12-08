@@ -6,8 +6,10 @@ the shot's clip, which are created with the shot when it is published,
 and the tasks the shot folder already has on the server.
 
 The default task comes from the 'task_assignment' settings of
-'CreateShotClip': the first profile matching the product picks the first
-of its task names, then of its task types, that the shot has.
+'CreateShotClip': the profile that matches the product best (AYON
+profile filtering, 'filter_profiles') picks the first of its task names,
+then of its task types, that the shot has. Other profiles are not tried
+when the shot has none of its tasks.
 """
 
 import ayon_api

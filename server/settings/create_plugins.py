@@ -56,9 +56,9 @@ class TaskAssignmentModel(BaseSettingsModel):
     A plate or audio product can be published to a task of its shot: one
     of the task tags dropped on the shot's clip, or a task the shot already
     has. The creator offers them in the product's 'Task' attribute. With
-    this enabled, the first profile matching the product preselects its
-    task; otherwise no task is preselected and the product is published
-    to the shot folder unless a task is picked.
+    this enabled, the profile that matches the product best preselects
+    its task; otherwise no task is preselected and the product is
+    published to the shot folder unless a task is picked.
     """
 
     _isGroup = True
