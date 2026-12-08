@@ -521,6 +521,43 @@ def test_create_offers_existing_shot_tasks(
     ]
 
 
+def test_create_queries_server_once(create_module, timeline, server_tasks):
+    track = timeline.add_track("V1")
+    for index in range(3):
+        timeline.add_clip(track, f"sh0{index + 1}0", timeline_in=index * 50)
+    creator = make_clip_creator(create_module, COMP_AND_EDIT)
+
+    instances = run_create(creator)
+
+    assert len(products(instances, PLATE_ID)) == 3
+    assert server_tasks.queries == [
+        ["/shots/sq01/sh010", "/shots/sq01/sh020", "/shots/sq01/sh030"]
+    ]
+
+
+def test_server_error_offers_task_tags(
+    create_module, timeline, monkeypatch
+):
+    import ayon_api
+
+    def _no_server(*_args, **_kwargs):
+        raise ConnectionError("no server")
+
+    monkeypatch.setattr(ayon_api, "get_tasks_by_folder_paths", _no_server)
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    creator = make_clip_creator(create_module, COMP_AND_EDIT)
+
+    instances = run_create(creator)
+
+    (plate,) = products(instances, PLATE_ID)
+    assert plate.creator_attributes["task"] == "compositing"
+    assert task_items(plate) == [
+        ("", "< No task >"),
+        ("compositing", "compositing (Compositing)"),
+    ]
+
+
 def test_vertical_sync_plate_uses_shot_clip_tasks(create_module, timeline):
     hero = timeline.add_clip(timeline.add_track("V1"), "sh010")
     timeline.add_clip(timeline.add_track("V2"), "sh010_bg")
@@ -588,6 +625,60 @@ def test_removed_task_tag_keeps_task(create_module, timeline):
     assert task_items(plate) == [
         ("", "< No task >"),
         ("compositing", "compositing (not on the shot)"),
+    ]
+
+
+def _add_legacy_tag(track_item, folder_path):
+    """OpenPype instance tag, from before the AYON tag."""
+    import hiero.core
+
+    legacy_tag = hiero.core.Tag("openpypeData")
+    for key, value in {
+        "tag.id": "pyblish.avalon.instance",
+        "tag.family": "clip",
+        "tag.heroTrack": "True",
+        "tag.audio": "False",
+        "tag.folderPath": folder_path,
+        "tag.variant": "V1",
+        "tag.workfileFrameStart": "1001",
+        "tag.handleStart": "10",
+        "tag.handleEnd": "10",
+    }.items():
+        legacy_tag.metadata().setValue(key, value)
+    track_item.addTag(legacy_tag)
+
+
+def test_collect_legacy_tag_offers_tasks(
+    create_module, timeline, server_tasks
+):
+    track = timeline.add_track("V1")
+    item = timeline.add_clip(track, "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    _add_legacy_tag(item, "/shots/sq01/sh010")
+    _add_legacy_tag(
+        timeline.add_clip(track, "sh020", timeline_in=50),
+        "/shots/sq01/sh020",
+    )
+    server_tasks.tasks_by_path["/shots/sq01/sh010"] = {"edit": "Edit"}
+
+    creator = make_clip_creator(create_module, COMP_AND_EDIT)
+    creator.collect_instances()
+
+    plates = products(creator.create_context.instances, PLATE_ID)
+    plate = next(
+        plate for plate in plates
+        if plate["folderPath"] == "/shots/sq01/sh010"
+    )
+    assert len(plates) == 2
+    assert plate.creator_attributes["task"] == ""
+    assert task_items(plate) == [
+        ("", "< No task >"),
+        ("compositing", "compositing (Compositing)"),
+        ("edit", "edit (Edit)"),
+    ]
+    # One server query for all shots, legacy ones too
+    assert server_tasks.queries == [
+        ["/shots/sq01/sh010", "/shots/sq01/sh020"]
     ]
 
 

@@ -310,7 +310,10 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
         """
         tag_tasks = {}
         if shot_track_item is not None:
-            tag_tasks = tags.get_tasks_from_tags(shot_track_item.tags())
+            # The tags 'CollectShot' gives 'CollectClipTagTasks'
+            tag_tasks = tags.get_tasks_from_tags(
+                lib.get_track_item_tags(shot_track_item)
+            )
         existing_tasks = _EXISTING_TASKS.get(self.project_name, folder_path)
         return task_assignment.merge_tasks(tag_tasks, existing_tasks)
 
@@ -722,6 +725,8 @@ OTIO file.
         vertical_clip_match = {}
         vertical_clip_used = {}
 
+        # Convert all clips first: their shot folder paths are known then
+        converted_clips = []
         for idx, track_item in enumerate(sorted_selected_track_items):
             _instance_data = copy.deepcopy(instance_data)
             _instance_data["clip_index"] = track_item.guid()
@@ -747,7 +752,15 @@ OTIO file.
                     track_item, idx)
             )
             _instance_data.update(publish_clip.tag_data)
+            converted_clips.append((track_item, _instance_data))
 
+        # Tasks of all shots on the server in one query
+        _EXISTING_TASKS.prefetch(
+            self.project_name,
+            {data["folderPath"] for _, data in converted_clips},
+        )
+
+        for track_item, _instance_data in converted_clips:
             # Delete any existing instances previously generated for the clip.
             for prev_instance in prev_instances_by_clip.pop(
                 track_item.guid(), []
@@ -944,15 +957,14 @@ OTIO file.
         instances.append(instance)
         return instance
 
-    def _collect_legacy_instance(self, track_item):
-        """Collect a legacy instance from previous creator if any.
-
-        The legacy (OpenPype) tag is not touched during collection. It is
-        converted to AYON tag when the collected instances are stored
-        with 'update_instances'.
+    def _get_legacy_instance_data(self, track_item):
+        """Instance data of a legacy (OpenPype) tag of the clip, if any.
 
         Args:
             track_item (obj): The Hiero track_item to inspect.
+
+        Returns:
+            Optional[dict]: Instance data, None without a legacy instance.
         """
         tag = lib.get_trackitem_ayon_tag(
             track_item,
@@ -1049,6 +1061,19 @@ OTIO file.
             if "entity_type" in folder:
                 folder["folder_type"] = folder["entity_type"]
 
+        return instance_data
+
+    def _collect_legacy_instance(self, instance_data, track_item):
+        """Collect a legacy instance from previous creator.
+
+        The legacy (OpenPype) tag is not touched during collection. It is
+        converted to AYON tag when the collected instances are stored
+        with 'update_instances'.
+
+        Args:
+            instance_data (dict): Data from '_get_legacy_instance_data'.
+            track_item (obj): The Hiero track_item of the legacy tag.
+        """
         # Create parent shot instance.
         sub_instance_data = instance_data.copy()
         track_item_duration = track_item.duration()
@@ -1154,6 +1179,7 @@ OTIO file.
         _EXISTING_TASKS.clear()
         instances = []
         stored_instances = []
+        legacy_instances = []
         for video_track in all_video_tracks:
             for track_item in video_track:
 
@@ -1168,7 +1194,9 @@ OTIO file.
                 # attempt to get AYON tag data
                 tag = lib.get_trackitem_ayon_tag(track_item)
                 if not tag:
-                    self._collect_legacy_instance(track_item)
+                    legacy_data = self._get_legacy_instance_data(track_item)
+                    if legacy_data is not None:
+                        legacy_instances.append((legacy_data, track_item))
                     continue
 
                 tag_data = tags.get_tag_data(tag)
@@ -1176,10 +1204,14 @@ OTIO file.
                     stored_instances.append((creator_id, data, track_item))
 
         # Tasks of all shots on the server in one query
-        _EXISTING_TASKS.prefetch(
-            self.project_name,
-            {data.get("folderPath") for _, data, _ in stored_instances},
-        )
+        folder_paths = {
+            data.get("folderPath") for _, data, _ in stored_instances
+        }
+        folder_paths.update(data["folderPath"] for data, _ in legacy_instances)
+        _EXISTING_TASKS.prefetch(self.project_name, folder_paths)
+
+        for legacy_data, track_item in legacy_instances:
+            self._collect_legacy_instance(legacy_data, track_item)
 
         # Shots first: a plate or audio reads the tasks of its shot's clip
         # (a plate of another track than the shot's with vertical sync)
