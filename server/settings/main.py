@@ -24,7 +24,6 @@ from .path_mapping import (
     PathMappingSettings,
     DEFAULT_PATH_MAPPING_SETTINGS
 )
-from .filters import PublishGUIFilterItemModel
 
 
 class HieroSettings(BaseSettingsModel):
@@ -55,9 +54,6 @@ class HieroSettings(BaseSettingsModel):
         default_factory=ScriptsmenuSettings,
         title="Scripts Menu Definition",
     )
-    filters: list[PublishGUIFilterItemModel] = SettingsField(
-        default_factory=list
-    )
 
 
 DEFAULT_VALUES = {
@@ -67,5 +63,4 @@ DEFAULT_VALUES = {
     "load": DEFAULT_LOADER_PLUGINS_SETTINGS,
     "publish": DEFAULT_PUBLISH_PLUGIN_SETTINGS,
     "scriptsmenu": DEFAULT_SCRIPTSMENU_SETTINGS,
-    "filters": [],
 }
