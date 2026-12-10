@@ -7,6 +7,7 @@ class LoadClipModel(BaseSettingsModel):
         title="Enabled"
     )
     clip_name_template: str = SettingsField(
+        "",
         title="Clip name template"
     )
 
