@@ -45,17 +45,28 @@ class CollectShot(pyblish.api.InstancePlugin):
         creator_attributes = instance.data['creator_attributes']
         instance.data.update(creator_attributes)
 
-        # Adjust handles:
-        # Explain
+        # Reduce the handles to the media available around the track item
         track_item = instance.data["trackItem"]
         if track_item is not None:
+            requested_start = instance.data["handleStart"]
+            requested_end = instance.data["handleEnd"]
+            handle_start = min(
+                requested_start, int(track_item.handleInLength()))
+            handle_end = min(
+                requested_end, int(track_item.handleOutLength()))
+            if handle_start < requested_start:
+                cls.log.warning(
+                    "Head handle of '%s' reduced from %s to %s frames,"
+                    " not enough media before the clip.",
+                    instance.name, requested_start, handle_start)
+            if handle_end < requested_end:
+                cls.log.warning(
+                    "Tail handle of '%s' reduced from %s to %s frames,"
+                    " not enough media after the clip.",
+                    instance.name, requested_end, handle_end)
             instance.data.update({
-                "handleStart": min(
-                    instance.data["handleStart"], int(track_item.handleInLength())
-                ),
-                "handleEnd": min(
-                    instance.data["handleEnd"], int(track_item.handleOutLength())
-                ),
+                "handleStart": handle_start,
+                "handleEnd": handle_end,
             })
 
         # Inject/Distribute instance shot data as editorialSharedData
