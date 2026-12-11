@@ -33,6 +33,11 @@ class CollectEditorialAudio(pyblish.api.InstancePlugin):
 
         instance.data.update(shot_instance_data)
 
+        # Task picked in the creator, the shot folder only without one
+        instance.data["task"] = (
+            instance.data["creator_attributes"].get("task") or None
+        )
+
         # Adjust instance data from parent otio timeline.
         otio_timeline = instance.context.data["otioTimeline"]
         # Clip index has to be taken form hero shot data

@@ -2,7 +2,7 @@ import collections
 import copy
 import json
 
-from ayon_hiero.api import constants, plugin, lib, tags
+from ayon_hiero.api import constants, plugin, lib, tags, task_assignment
 
 from ayon_core.lib import (
     BoolDef,
@@ -25,6 +25,23 @@ import hiero
 # Used as a key by the creators in order to
 # retrieve the instances data into clip markers.
 _CONTENT_ID = "hiero_sub_products"
+
+
+def _get_clip_tasks(shot_track_item):
+    """Tasks a product of the shot can be published to.
+
+    Args:
+        shot_track_item (Optional[hiero.core.TrackItem]): Clip of the shot,
+            the one with the task tags.
+
+    Returns:
+        dict[str, dict[str, str]]: Task data ('{"type": ...}') by name, in
+            the order of the shot clip's task tags.
+    """
+    if shot_track_item is None:
+        return {}
+    # The tags 'CollectShot' gives 'CollectClipTagTasks'
+    return tags.get_tasks_from_tags(lib.get_track_item_tags(shot_track_item))
 
 
 # Shot attributes
@@ -117,23 +134,29 @@ class _HieroInstanceCreator(plugin.HiddenHieroCreator):
             )
         super()._add_instance_to_context(instance)
 
-    def create(self, instance_data):
+    def create(self, instance_data, track_item=None):
         """Return a new CreateInstance for new shot from Hiero.
 
         Args:
             instance_data (dict): global data from original instance
+            track_item (Optional[hiero.core.TrackItem]): Clip of the
+                instance, set before its attribute definitions are made.
 
         Return:
             CreatedInstance: The created instance object for the new shot.
         """
         instance_data["newHierarchyIntegration"] = True
         product_type = instance_data.get("productType")
+        transient_data = {}
+        if track_item is not None:
+            transient_data["track_item"] = track_item
         new_instance = CreatedInstance(
             product_base_type=self.product_base_type,
             product_type=product_type or self.product_base_type,
             product_name=instance_data["productName"],
             data=instance_data,
             creator=self,
+            transient_data=transient_data,
         )
         self._add_instance_to_context(new_instance)
         new_instance.transient_data["has_promised_context"] = True
@@ -293,6 +316,43 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
 
             instance.set_create_attr_defs(attr_defs)
 
+    def _get_shot_track_item(self, instance):
+        """Clip of the instance's shot, the clip itself without a shot.
+
+        Plates of vertically synced tracks belong to the shot of the hero
+        track clip: its task tags are the tasks of the shot.
+        """
+        parent_id = instance.get("parent_instance_id")
+        parent = None
+        if parent_id:
+            parent = self.create_context.get_instance_by_id(parent_id)
+        if parent is not None:
+            track_item = parent.transient_data.get("track_item")
+            if track_item is not None:
+                return track_item
+        return instance.transient_data.get("track_item")
+
+    def _get_task_attr_def(self, instance):
+        creator_attributes = instance.get("creator_attributes") or {}
+        current_task = creator_attributes.get("task")
+        tasks = _get_clip_tasks(self._get_shot_track_item(instance))
+        tooltip = (
+            "Task the product is published to. Without a task it is"
+            " published to the shot folder only. The tasks are the task"
+            " tags on the shot's clip."
+        )
+        if not tasks:
+            tooltip += (
+                "\nDrop a task tag on the shot's clip to add a task to it."
+            )
+        return EnumDef(
+            "task",
+            label="Task",
+            tooltip=tooltip,
+            items=task_assignment.get_task_enum_items(tasks, current_task),
+            default=task_assignment.NO_TASK,
+        )
+
     def get_attr_defs_for_instance(self, instance):
         parent_instance = instance.creator_attributes.get("parent_instance")
 
@@ -311,7 +371,8 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
                 label="Linked to",
                 disabled=True,
                 default=parent_instance,
-            )
+            ),
+            self._get_task_attr_def(instance),
         ]
 
         if self.product_base_type in ("audio", "plate"):
@@ -656,6 +717,8 @@ OTIO file.
 
         instances = []
         all_shot_instances = {}
+        # Clip of each shot, its task tags are the tasks of the shot
+        shot_track_items = {}
         vertical_clip_match = {}
         vertical_clip_used = {}
 
@@ -719,6 +782,7 @@ OTIO file.
 
                 # Shot creation
                 if creator_id == shot_creator_id:
+                    shot_track_items[shot_folder_path] = track_item
                     track_item_duration = track_item.duration()
                     workfileFrameStart = \
                         sub_instance_data["workfileFrameStart"]
@@ -798,8 +862,21 @@ OTIO file.
                     if sub_instance_data.get("reviewableSource"):
                         creator_attributes["review"] = True
 
-                instance = creator.create(sub_instance_data)
-                instance.transient_data["track_item"] = track_item
+                if creator_id != shot_creator_id:
+                    # Set once: the user's pick is never changed after
+                    creator_attributes["task"] = (
+                        task_assignment.get_default_task(
+                            _get_clip_tasks(
+                                shot_track_items.get(
+                                    shot_folder_path, track_item)
+                            ),
+                            self.presets.get("task_assignment"),
+                            sub_instance_data["productBaseType"],
+                        )
+                    )
+
+                instance = creator.create(
+                    sub_instance_data, track_item=track_item)
                 self._add_instance_to_context(instance)
                 instance_data_to_store = instance.data_to_store()
                 shot_instances[creator_id] = instance_data_to_store
@@ -837,8 +914,7 @@ OTIO file.
             )
 
         creator = self.create_context.creators[creator_id]
-        instance = creator.create(data)
-        instance.transient_data["track_item"] = track_item
+        instance = creator.create(data, track_item=track_item)
         self._add_instance_to_context(instance)
         instances.append(instance)
         return instance
@@ -977,8 +1053,7 @@ OTIO file.
 
         shot_creator_id = HieroShotInstanceCreator.identifier
         creator = self.create_context.creators[shot_creator_id]
-        instance = creator.create(sub_instance_data)
-        instance.transient_data["track_item"] = track_item
+        instance = creator.create(sub_instance_data, track_item=track_item)
         self._add_instance_to_context(instance)
         parenting_data = instance
 
@@ -1020,8 +1095,8 @@ OTIO file.
                 }
             )
 
-            instance = creator.create(sub_instance_data)
-            instance.transient_data["track_item"] = track_item
+            instance = creator.create(
+                sub_instance_data, track_item=track_item)
             self._add_instance_to_context(instance)
 
     def collect_instances(self):
@@ -1052,6 +1127,7 @@ OTIO file.
         )
 
         instances = []
+        stored_instances = []
         for video_track in all_video_tracks:
             for track_item in video_track:
 
@@ -1071,8 +1147,17 @@ OTIO file.
 
                 tag_data = tags.get_tag_data(tag)
                 for creator_id, data in tag_data.get(_CONTENT_ID, {}).items():
-                    self._create_and_add_instance(
-                        data, creator_id, track_item, instances)
+                    stored_instances.append((creator_id, data, track_item))
+
+        # Shots first: a plate or audio reads the tasks of its shot's clip
+        # (a plate of another track than the shot's with vertical sync)
+        shot_creator_id = HieroShotInstanceCreator.identifier
+        stored_instances.sort(
+            key=lambda item: item[0] != shot_creator_id
+        )
+        for creator_id, data, track_item in stored_instances:
+            self._create_and_add_instance(
+                data, creator_id, track_item, instances)
 
         if restrict_to_selection:
             # Ensure that parent shot instance are enabled.

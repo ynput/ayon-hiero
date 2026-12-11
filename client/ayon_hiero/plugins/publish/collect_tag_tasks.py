@@ -1,5 +1,6 @@
 from pyblish import api
-import json
+
+from ayon_hiero.api import tags
 
 
 class CollectClipTagTasks(api.InstancePlugin):
@@ -11,37 +12,9 @@ class CollectClipTagTasks(api.InstancePlugin):
     families = ["shot"]
 
     def process(self, instance):
-        # gets tags
-        tags = instance.data["tags"]
-
-        tasks = {}
-        for tag in tags:
-            t_metadata = dict(tag.metadata())
-            if t_metadata.get("tag.json_metadata"):
-                metadata = json.loads(t_metadata["tag.json_metadata"])
-                product_base_type = metadata.get("productBaseType")
-                if not product_base_type:
-                    product_base_type = metadata.get("productType")
-
-                if product_base_type == "task":
-                    task_type = metadata.get("type")
-                    task_name = t_metadata.get("tag.label", "")
-                    tasks[task_name] = {"type": task_type}
-            else:
-                # backward compatiblity for older tags
-                # NOTE 'productBaseType' was added after 'json_metadata'
-                t_product_type = t_metadata.get("tag.productType")
-                if t_product_type is None:
-                    t_product_type = t_metadata.get("tag.family", "")
-
-                # gets only task product type tags and collect labels
-                if "task" in t_product_type:
-                    t_task_name = t_metadata.get("tag.label", "")
-                    t_task_type = t_metadata.get("tag.type", "")
-                    tasks[t_task_name] = {"type": t_task_type}
-
-        instance.data["tasks"] = tasks
+        instance.data["tasks"] = tags.get_tasks_from_tags(
+            instance.data["tags"]
+        )
 
         self.log.info("Collected Tasks from Tags: `{}`".format(
             instance.data["tasks"]))
-        return
