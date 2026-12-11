@@ -4,7 +4,14 @@ import json
 
 from ayon_hiero.api import constants, plugin, lib, tags, task_assignment
 
-from ayon_core.lib import BoolDef, EnumDef, TextDef, UILabelDef, NumberDef
+from ayon_core.lib import (
+    BoolDef,
+    EnumDef,
+    TextDef,
+    UILabelDef,
+    NumberDef,
+    MaterialSymbolsIcon,
+)
 from ayon_core.pipeline import AVALON_CONTAINER_ID, AYON_CONTAINER_ID
 from ayon_core.pipeline.create import (
     CreatorError,
@@ -249,6 +256,7 @@ class HieroShotInstanceCreator(_HieroInstanceCreator):
     product_base_type = "shot"
     product_type = product_base_type
     label = "Editorial Shot"
+    icon = MaterialSymbolsIcon("movie")
 
     def get_instance_attr_defs(self):
         instance_attributes = list(CLIP_ATTR_DEFS)
@@ -437,6 +445,7 @@ class EditorialPlateInstanceCreator(_HieroInstanceClipCreatorBase):
     product_base_type = "plate"
     product_type = product_base_type
     label = "Editorial Plate"
+    icon = MaterialSymbolsIcon("camera_roll")
 
 
 class EditorialAudioInstanceCreator(_HieroInstanceClipCreatorBase):
@@ -445,6 +454,7 @@ class EditorialAudioInstanceCreator(_HieroInstanceClipCreatorBase):
     product_base_type = "audio"
     product_type = product_base_type
     label = "Editorial Audio"
+    icon = MaterialSymbolsIcon("music_note")
 
 
 class CreateShotClip(plugin.HieroCreator):
@@ -454,7 +464,7 @@ class CreateShotClip(plugin.HieroCreator):
     label = "Create Publishable Clip"
     product_base_type = "editorial"
     product_type = product_base_type
-    icon = "film"
+    icon = MaterialSymbolsIcon("movie_edit")
     defaults = ["Main"]
 
     detailed_description = """
@@ -825,7 +835,7 @@ OTIO file.
                             "handleEnd": sub_instance_data["handleEnd"],
                             "frameStart": workfileFrameStart,
                             "frameEnd": (
-                                workfileFrameStart + track_item_duration),
+                                workfileFrameStart + track_item_duration - 1),
                             "clipIn": track_item.timelineIn(),
                             "clipOut": track_item.timelineOut(),
                             "clipDuration": track_item_duration,
@@ -1140,7 +1150,7 @@ OTIO file.
                 "handleEnd": sub_instance_data["handleEnd"],
                 "frameStart": workfileFrameStart,
                 "frameEnd": (workfileFrameStart +
-                    track_item_duration),
+                    track_item_duration - 1),
                 "clipIn": track_item.timelineIn(),
                 "clipOut": track_item.timelineOut(),
                 "clipDuration": track_item_duration,

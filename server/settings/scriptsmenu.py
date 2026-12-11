@@ -91,7 +91,7 @@ class ScriptsmenuSettings(BaseSettingsModel):
     """# TODO: enhance settings with host api:
     - in api rename key `name` to `menu_name`
     """
-    name: str = SettingsField(title="Menu name")
+    name: str = SettingsField("", title="Menu name")
     definition: list[CustomMenuItemDefinition] = SettingsField(
         default_factory=list,
         title="Definition",
