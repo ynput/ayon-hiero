@@ -20,6 +20,11 @@ _JSON_METADATA_KEY = "tag.json_metadata"
 # Metadata keys set by Hiero itself on each tag
 _HIERO_TAG_KEYS = {"applieswhole", "note", "label"}
 
+# Tag of the project tags that publishes a frame of the timeline
+FRAME_REFERENCE_TAG_NAME = "Frame Reference"
+# Former names of the project tags, renamed when the tags are updated
+_LEGACY_TAG_NAMES = {FRAME_REFERENCE_TAG_NAME: "FrameMain"}
+
 
 def tag_data():
     return {
@@ -52,17 +57,40 @@ def tag_data():
                 "productName": "main"
             }
         },
-        "FrameMain": {
+        FRAME_REFERENCE_TAG_NAME: {
             "editable": "1",
-            "note": "Publishing a frame product.",
+            "note": (
+                "Drop on a frame above a shot clip to publish the frame as"
+                " an image product of the shot."
+            ),
             "icon": "z_layer_main.png",
             "metadata": {
                 "productType": "frame",
-                "productName": "main",
                 "format": "png"
             }
         }
     }
+
+
+def is_frame_reference_tag(tag):
+    """Whether a tag publishes a frame of the timeline.
+
+    'Frame Reference' tags and the older 'FrameMain' tags (also OpenPype
+    ones) are recognized by their product type, whatever their name.
+
+    Args:
+        tag (hiero.core.Tag): Tag of a sequence.
+
+    Returns:
+        bool: The tag publishes a frame.
+    """
+    data = get_tag_data(tag, legacy=True)
+    product_type = (
+        data.get("productBaseType")
+        or data.get("productType")
+        or data.get("family")
+    )
+    return product_type == "frame"
 
 
 def create_tag(key, data):
@@ -315,6 +343,11 @@ def add_tags_to_workfile():
         # at first check if any of input data tag is not already created
         done_tag = next((t for t in root_bin.items()
                         if str(name) in t.name()), None)
+        legacy_name = _LEGACY_TAG_NAMES.get(name)
+        if not done_tag and legacy_name:
+            # Rename the tag of an older workfile
+            done_tag = next((t for t in root_bin.items()
+                            if t.name() == legacy_name), None)
 
         if not done_tag:
             # create Tag

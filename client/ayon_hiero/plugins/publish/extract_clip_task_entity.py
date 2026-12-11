@@ -8,14 +8,14 @@ class ExtractClipTaskEntity(pyblish.api.ContextPlugin):
 
     'ExtractHierarchyToAYON' creates the tasks of the task tags on the shots,
     but fills the task entity only of instances without a folder entity.
-    A plate, audio or effect of a shot that already exists, published to a
+    A plate, audio, effect or frame of a shot that already exists, sent to a
     task new on that shot, would be integrated without its task.
     """
 
     order = pyblish.api.ExtractorOrder - 0.005
     label = "Clip Task Entity"
 
-    product_base_types = {"plate", "audio", "effect"}
+    product_base_types = {"plate", "audio", "effect", "image"}
 
     def process(self, context):
         instances = [
