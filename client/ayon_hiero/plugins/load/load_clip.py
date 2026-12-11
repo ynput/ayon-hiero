@@ -27,10 +27,6 @@ class LoadClip(phiero.SequenceLoader):
     icon = "code-fork"
     color = "orange"
 
-    # for loader multiselection
-    sequence = None
-    track = None
-
     # presets
     clip_color_last = "green"
     clip_color = "red"
@@ -70,13 +66,6 @@ class LoadClip(phiero.SequenceLoader):
         options.update({
             "clipNameTemplate": self.clip_name_template
         })
-        # in case loader uses multiselection
-        if self.track and self.sequence:
-            options.update({
-                "sequence": self.sequence,
-                "track": self.track,
-                "clipNameTemplate": self.clip_name_template
-            })
 
         # load clip to timeline and get main variables
         path = self.filepath_from_context(context)
@@ -118,8 +107,10 @@ class LoadClip(phiero.SequenceLoader):
             context["project"]["name"], track_item, version_entity
         )
 
-        # deal with multiselection
-        self.multiselection(track_item)
+        # The loader passes the same options to every product of one load
+        # action: load them all to this timeline and track.
+        options.setdefault("track", track_item.parent())
+        options.setdefault("sequence", track_item.parent().parent())
 
         self.log.info("Loader done: `{}`".format(name))
 
@@ -203,12 +194,6 @@ class LoadClip(phiero.SequenceLoader):
 
         # remove track item from track
         track.removeItem(track_item)
-
-    @classmethod
-    def multiselection(cls, track_item):
-        if not cls.track:
-            cls.track = track_item.parent()
-            cls.sequence = cls.track.parent()
 
     @classmethod
     def set_item_color(cls, project_name, track_item, version_entity):
