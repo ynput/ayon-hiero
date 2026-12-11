@@ -1,14 +1,12 @@
 """Task of plate, audio and effect products in a real Hiero session.
 
-The task tags dropped on a shot's clip, and the tasks the shot already
-has on the server, are offered in the 'Task' creator attribute of the
-plate and audio products; the 'task_assignment' settings preselect one.
-The publish collectors put the picked task on the plate, audio and
-effect instances.
+The task tags dropped on a shot's clip are offered in the 'Task' creator
+attribute of the plate and audio products; the 'task_assignment' settings
+preselect one when the clip is created. The publish collectors put the
+picked task on the plate, audio and effect instances.
 
 The creators run on a real timeline with a stub create context, without
-a server: the server tasks come from a stub of
-'ayon_api.get_tasks_by_folder_paths'.
+a server.
 """
 
 import importlib.util
@@ -50,26 +48,14 @@ CREATE_SHOT_CLIP_SETTINGS = {
     "workfileFrameStart": 1001,
     "handleStart": 10,
     "handleEnd": 10,
-    "task_assignment": {"enabled": False, "profiles": []},
+    "task_assignment": {"enabled": False, "default_tasks": []},
 }
 
 COMP_AND_EDIT = {
     "enabled": True,
-    "profiles": [
-        {
-            "product_base_types": ["plate"],
-            "product_types": [],
-            "variants": [],
-            "task_names": [],
-            "task_types": ["Compositing"],
-        },
-        {
-            "product_base_types": ["audio"],
-            "product_types": [],
-            "variants": [],
-            "task_names": ["edit"],
-            "task_types": [],
-        },
+    "default_tasks": [
+        {"product_base_type": "plate", "default_task": "comp.*"},
+        {"product_base_type": "audio", "default_task": "edit"},
     ],
 }
 
@@ -120,32 +106,7 @@ def create_module():
 
 
 @pytest.fixture
-def server_tasks(monkeypatch):
-    """Tasks of the shot folders on the stub server, by folder path."""
-    import ayon_api
-
-    server = types.SimpleNamespace(tasks_by_path={}, queries=[])
-
-    def _get_tasks_by_folder_paths(project_name, folder_paths, fields=None):
-        server.queries.append(sorted(folder_paths))
-        return {
-            folder_path: [
-                {"name": name, "taskType": task_type}
-                for name, task_type in server.tasks_by_path.get(
-                    folder_path, {}
-                ).items()
-            ]
-            for folder_path in folder_paths
-        }
-
-    monkeypatch.setattr(
-        ayon_api, "get_tasks_by_folder_paths", _get_tasks_by_folder_paths
-    )
-    return server
-
-
-@pytest.fixture
-def timeline(project, frame_coded_sequence, monkeypatch, server_tasks):
+def timeline(project, frame_coded_sequence, monkeypatch):
     """An empty sequence of the test project, the current one."""
     import hiero.core
     import hiero.ui
@@ -357,79 +318,61 @@ def task_assignment():
     return task_assignment
 
 
-SHOT_TASKS = {
-    "compositing": {"type": "Compositing"},
-    "comp_extra": {"type": "Compositing"},
-    "edit": {"type": "Edit"},
-}
+# Task names of a shot, in the order of its task tags
+SHOT_TASKS = ["Compositing", "comp_extra", "edit"]
 
 
-def _profile(**kwargs):
-    profile = {
-        "product_base_types": [],
-        "product_types": [],
-        "variants": [],
-        "task_names": [],
-        "task_types": [],
+def _item(default_task, product_base_type="plate"):
+    return {
+        "product_base_type": product_base_type,
+        "default_task": default_task,
     }
-    profile.update(kwargs)
-    return profile
 
 
-def _default(task_assignment, profiles, enabled=True, **product):
-    product.setdefault("product_base_type", "plate")
-    product.setdefault("product_type", "plate")
-    product.setdefault("variant", "V1")
+def _default(task_assignment, default_tasks, product_base_type="plate"):
     return task_assignment.get_default_task(
-        SHOT_TASKS, {"enabled": enabled, "profiles": profiles}, **product
+        SHOT_TASKS,
+        {"enabled": True, "default_tasks": default_tasks},
+        product_base_type,
     )
 
 
 def test_default_task_disabled(task_assignment):
-    profiles = [_profile(task_types=["Compositing"])]
+    settings = {"enabled": False, "default_tasks": [_item("edit")]}
 
-    assert _default(task_assignment, profiles, enabled=False) == ""
-
-
-def test_default_task_by_type_takes_first_task_of_type(task_assignment):
-    profiles = [_profile(task_types=["Paint", "Compositing", "Edit"])]
-
-    assert _default(task_assignment, profiles) == "compositing"
+    assert task_assignment.get_default_task(SHOT_TASKS, settings, "plate") == ""
+    assert task_assignment.get_default_task(SHOT_TASKS, None, "plate") == ""
 
 
-def test_default_task_name_before_type(task_assignment):
-    profiles = [
-        _profile(task_names=["missing", "Comp_Extra"], task_types=["Edit"])
+def test_default_task_name_ignores_case(task_assignment):
+    assert _default(task_assignment, [_item("compositing")]) == "Compositing"
+
+
+def test_default_task_regex_matches_whole_name(task_assignment):
+    # 'comp' is neither 'Compositing' nor 'comp_extra'
+    assert _default(task_assignment, [_item("comp")]) == ""
+    # The first match in the order of the task tags
+    assert _default(task_assignment, [_item("comp.*")]) == "Compositing"
+    assert _default(task_assignment, [_item("paint|edit")]) == "edit"
+
+
+def test_default_task_of_product_base_type(task_assignment):
+    default_tasks = [
+        _item("edit", "audio"),
+        _item("paint"),
+        _item("comp_.*"),
     ]
 
-    assert _default(task_assignment, profiles) == "comp_extra"
+    # The items of the product base type are tried in order
+    assert _default(task_assignment, default_tasks) == "comp_extra"
+    assert _default(task_assignment, default_tasks, "audio") == "edit"
+    assert _default(task_assignment, default_tasks, "image") == ""
 
 
-def test_default_task_filters(task_assignment):
-    profiles = [
-        _profile(product_base_types=["audio"], task_names=["edit"]),
-        _profile(product_types=["reference"], task_types=["Edit"]),
-        _profile(variants=["V[0-9]+"], task_types=["Compositing"]),
-    ]
+def test_default_task_invalid_regex_is_skipped(task_assignment):
+    default_tasks = [_item("comp("), _item("edit")]
 
-    assert _default(task_assignment, profiles, variant="main") == ""
-    assert _default(task_assignment, profiles) == "compositing"
-    assert _default(
-        task_assignment, profiles, product_type="reference"
-    ) == "edit"
-    assert _default(
-        task_assignment,
-        profiles,
-        product_base_type="audio",
-        product_type="audio",
-        variant="main",
-    ) == "edit"
-
-
-def test_default_task_without_matching_task(task_assignment):
-    profiles = [_profile(task_names=["paint"], task_types=["Roto"])]
-
-    assert _default(task_assignment, profiles) == ""
+    assert _default(task_assignment, default_tasks) == "edit"
 
 
 # --- Creator ---
@@ -494,70 +437,6 @@ def test_create_without_task_tags(create_module, timeline):
     assert "task" not in shot.creator_attributes
 
 
-def test_create_offers_existing_shot_tasks(
-    create_module, timeline, server_tasks
-):
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    add_task_tag(item, "compositing", "Compositing")
-    server_tasks.tasks_by_path["/shots/sq01/sh010"] = {
-        "edit": "Edit",
-        "compositing": "Compositing",
-    }
-    settings = {
-        "enabled": True,
-        "profiles": [_profile(task_types=["Edit"])],
-    }
-    creator = make_clip_creator(create_module, settings)
-
-    instances = run_create(creator)
-
-    (plate,) = products(instances, PLATE_ID)
-    assert plate["folderPath"] == "/shots/sq01/sh010"
-    assert plate.creator_attributes["task"] == "edit"
-    assert task_items(plate) == [
-        ("", "< No task >"),
-        ("compositing", "compositing (Compositing)"),
-        ("edit", "edit (Edit)"),
-    ]
-
-
-def test_create_queries_server_once(create_module, timeline, server_tasks):
-    track = timeline.add_track("V1")
-    for index in range(3):
-        timeline.add_clip(track, f"sh0{index + 1}0", timeline_in=index * 50)
-    creator = make_clip_creator(create_module, COMP_AND_EDIT)
-
-    instances = run_create(creator)
-
-    assert len(products(instances, PLATE_ID)) == 3
-    assert server_tasks.queries == [
-        ["/shots/sq01/sh010", "/shots/sq01/sh020", "/shots/sq01/sh030"]
-    ]
-
-
-def test_server_error_offers_task_tags(
-    create_module, timeline, monkeypatch
-):
-    import ayon_api
-
-    def _no_server(*_args, **_kwargs):
-        raise ConnectionError("no server")
-
-    monkeypatch.setattr(ayon_api, "get_tasks_by_folder_paths", _no_server)
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    add_task_tag(item, "compositing", "Compositing")
-    creator = make_clip_creator(create_module, COMP_AND_EDIT)
-
-    instances = run_create(creator)
-
-    (plate,) = products(instances, PLATE_ID)
-    assert plate.creator_attributes["task"] == "compositing"
-    assert task_items(plate) == [
-        ("", "< No task >"),
-        ("compositing", "compositing (Compositing)"),
-    ]
-
-
 def test_vertical_sync_plate_uses_shot_clip_tasks(create_module, timeline):
     hero = timeline.add_clip(timeline.add_track("V1"), "sh010")
     timeline.add_clip(timeline.add_track("V2"), "sh010_bg")
@@ -581,7 +460,7 @@ def test_vertical_sync_plate_uses_shot_clip_tasks(create_module, timeline):
         ]
 
 
-def test_collect_restores_task(create_module, timeline, server_tasks):
+def test_collect_restores_task(create_module, timeline):
     # The shot is on V2: its V1 plate comes first on the timeline
     timeline.add_clip(timeline.add_track("V1"), "sh010_bg")
     hero = timeline.add_clip(timeline.add_track("V2"), "sh010")
@@ -592,8 +471,7 @@ def test_collect_restores_task(create_module, timeline, server_tasks):
         vSyncTrack="V2",
         clipRename=True,
     )
-    (shot,) = products(instances, SHOT_ID)
-    server_tasks.queries.clear()
+    assert len(products(instances, PLATE_ID)) == 2
 
     # Open the publisher again: the instances come from the clip tags,
     # the shots first, so the V1 plate reads the task tags of its shot
@@ -607,31 +485,9 @@ def test_collect_restores_task(create_module, timeline, server_tasks):
         assert ("compositing", "compositing (Compositing)") in task_items(
             plate
         )
-    # One server query for all shots
-    assert server_tasks.queries == [[shot["folderPath"]]]
 
 
-def _pick_task(creator, instance, task_name):
-    """The user picks the task in the publisher, then it is saved."""
-    instance.creator_attributes["task"] = task_name
-    product_creator = creator.create_context.creators[
-        instance.creator_identifier
-    ]
-    # The stub context sends no events: send the one of the publisher
-    product_creator._on_value_change(
-        {
-            "changes": [
-                {
-                    "instance": instance,
-                    "changes": {"creator_attributes": {"task": task_name}},
-                }
-            ]
-        }
-    )
-    product_creator.update_instances([(instance, None)])
-
-
-def _collect_plate(create_module, task_assignment):
+def _collect_plate(create_module, task_assignment=None):
     """Open the publisher again and return the collected plate."""
     creator = make_clip_creator(create_module, task_assignment)
     creator.collect_instances()
@@ -639,86 +495,55 @@ def _collect_plate(create_module, task_assignment):
     return plate
 
 
-def test_collect_assigns_task_by_new_settings(create_module, timeline):
-    # Created with the settings off, then the settings are turned on
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    add_task_tag(item, "generic", "Generic")
-    (plate,) = products(run_create(make_clip_creator(create_module)), PLATE_ID)
-    assert plate.creator_attributes["task"] == ""
-
-    plate = _collect_plate(
-        create_module,
-        {
-            "enabled": True,
-            "profiles": [
-                _profile(product_base_types=["plate"], task_types=["Generic"])
-            ],
-        },
-    )
-    assert plate.creator_attributes["task"] == "generic"
-
-
-def test_collect_assigns_task_of_new_tag(create_module, timeline):
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
-
-    add_task_tag(item, "compositing", "Compositing")
-    plate = _collect_plate(create_module, COMP_AND_EDIT)
-    assert plate.creator_attributes["task"] == "compositing"
-
-
-def test_collect_settings_off_unassigns_task(create_module, timeline):
+def test_collect_keeps_picked_task(create_module, timeline):
     item = timeline.add_clip(timeline.add_track("V1"), "sh010")
     add_task_tag(item, "compositing", "Compositing")
-    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
-
-    plate = _collect_plate(create_module, {"enabled": False, "profiles": []})
-    assert plate.creator_attributes["task"] == ""
-
-
-def test_removed_task_tag_unassigns_task(create_module, timeline):
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    tag = add_task_tag(item, "compositing", "Compositing")
-    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
-
-    item.removeTag(tag)
-    plate = _collect_plate(create_module, COMP_AND_EDIT)
-    assert plate.creator_attributes["task"] == ""
-    assert task_items(plate) == [("", "< No task >")]
-
-
-def test_picked_task_kept_without_task_tag(create_module, timeline):
-    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    tag = add_task_tag(item, "compositing", "Compositing")
-    edit_tag = add_task_tag(item, "edit", "Edit")
+    add_task_tag(item, "edit", "Edit")
     creator = make_clip_creator(create_module, COMP_AND_EDIT)
     (plate,) = products(run_create(creator), PLATE_ID)
     assert plate.creator_attributes["task"] == "compositing"
-    _pick_task(creator, plate, "edit")
 
-    item.removeTag(tag)
-    plate = _collect_plate(create_module, COMP_AND_EDIT)
-    assert plate.creator_attributes["task"] == "edit"
+    # The user picks another task, it is saved with the instances
+    plate.creator_attributes["task"] = "edit"
+    creator.create_context.creators[PLATE_ID].update_instances(
+        [(plate, None)]
+    )
 
-    # The picked task stays also when its tag is gone
-    item.removeTag(edit_tag)
+    # The settings do not change it, whatever they say now
+    for settings in (COMP_AND_EDIT, None):
+        plate = _collect_plate(create_module, settings)
+        assert plate.creator_attributes["task"] == "edit"
+
+
+def test_collect_offers_new_task_tag(create_module, timeline):
+    # Created with the setting off, the task tag dropped after
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    run_create(make_clip_creator(create_module))
+    add_task_tag(item, "compositing", "Compositing")
+
     plate = _collect_plate(create_module, COMP_AND_EDIT)
-    assert plate.creator_attributes["task"] == "edit"
+
+    # The task is offered, the default is set only when creating
+    assert plate.creator_attributes["task"] == ""
     assert task_items(plate) == [
         ("", "< No task >"),
-        ("edit", "edit (not on the shot)"),
+        ("compositing", "compositing (Compositing)"),
     ]
 
 
-def test_picked_no_task_kept(create_module, timeline):
+def test_removed_task_tag_keeps_task(create_module, timeline):
     item = timeline.add_clip(timeline.add_track("V1"), "sh010")
-    add_task_tag(item, "compositing", "Compositing")
-    creator = make_clip_creator(create_module, COMP_AND_EDIT)
-    (plate,) = products(run_create(creator), PLATE_ID)
-    _pick_task(creator, plate, "")
+    tag = add_task_tag(item, "compositing", "Compositing")
+    run_create(make_clip_creator(create_module, COMP_AND_EDIT))
 
+    item.removeTag(tag)
     plate = _collect_plate(create_module, COMP_AND_EDIT)
-    assert plate.creator_attributes["task"] == ""
+
+    assert plate.creator_attributes["task"] == "compositing"
+    assert task_items(plate) == [
+        ("", "< No task >"),
+        ("compositing", "compositing (not on the shot)"),
+    ]
 
 
 def _add_legacy_tag(track_item, folder_path):
@@ -741,37 +566,18 @@ def _add_legacy_tag(track_item, folder_path):
     track_item.addTag(legacy_tag)
 
 
-def test_collect_legacy_tag_offers_tasks(
-    create_module, timeline, server_tasks
-):
-    track = timeline.add_track("V1")
-    item = timeline.add_clip(track, "sh010")
+def test_collect_legacy_tag_offers_tasks(create_module, timeline):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
     add_task_tag(item, "compositing", "Compositing")
     _add_legacy_tag(item, "/shots/sq01/sh010")
-    _add_legacy_tag(
-        timeline.add_clip(track, "sh020", timeline_in=50),
-        "/shots/sq01/sh020",
-    )
-    server_tasks.tasks_by_path["/shots/sq01/sh010"] = {"edit": "Edit"}
 
-    creator = make_clip_creator(create_module, COMP_AND_EDIT)
-    creator.collect_instances()
+    plate = _collect_plate(create_module, COMP_AND_EDIT)
 
-    plates = products(creator.create_context.instances, PLATE_ID)
-    plate = next(
-        plate for plate in plates
-        if plate["folderPath"] == "/shots/sq01/sh010"
-    )
-    assert len(plates) == 2
+    assert plate["folderPath"] == "/shots/sq01/sh010"
     assert plate.creator_attributes["task"] == ""
     assert task_items(plate) == [
         ("", "< No task >"),
         ("compositing", "compositing (Compositing)"),
-        ("edit", "edit (Edit)"),
-    ]
-    # One server query for all shots, legacy ones too
-    assert server_tasks.queries == [
-        ["/shots/sq01/sh010", "/shots/sq01/sh020"]
     ]
 
 

@@ -51,8 +51,9 @@ class _StubInstanceCreator:
         self.identifier = identifier
         self.created = []
 
-    def create(self, instance_data):
+    def create(self, instance_data, track_item=None):
         instance = _StubInstance(instance_data)
+        instance.transient_data["track_item"] = track_item
         self.created.append(instance)
         return instance
 

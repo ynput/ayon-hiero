@@ -26,14 +26,22 @@ import hiero
 # retrieve the instances data into clip markers.
 _CONTENT_ID = "hiero_sub_products"
 
-# Tasks the shot folders have on the server, shared by the clip creators.
-# Cleared when the instances are collected or created again.
-_EXISTING_TASKS = task_assignment.ExistingTasksCache()
 
-# Instance data key set when the user picks the task of a plate or audio.
-# Without it the task follows the 'task_assignment' settings: it is
-# assigned again when the instances are collected.
-_TASK_PICKED_KEY = "taskPickedByUser"
+def _get_clip_tasks(shot_track_item):
+    """Tasks a product of the shot can be published to.
+
+    Args:
+        shot_track_item (Optional[hiero.core.TrackItem]): Clip of the shot,
+            the one with the task tags.
+
+    Returns:
+        dict[str, dict[str, str]]: Task data ('{"type": ...}') by name, in
+            the order of the shot clip's task tags.
+    """
+    if shot_track_item is None:
+        return {}
+    # The tags 'CollectShot' gives 'CollectClipTagTasks'
+    return tags.get_tasks_from_tags(lib.get_track_item_tags(shot_track_item))
 
 
 # Shot attributes
@@ -280,6 +288,9 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
         self.create_context.add_value_changed_callback(self._on_value_change)
 
     def _on_value_change(self, event):
+        if self.product_base_type != "plate":
+            return
+
         for item in event["changes"]:
             instance = item["instance"]
             if (
@@ -290,14 +301,10 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
 
             changes = item["changes"].get("creator_attributes", {})
 
-            # The user picked the task: keep it when collected again
-            if "task" in changes and not instance.get(_TASK_PICKED_KEY):
-                instance[_TASK_PICKED_KEY] = True
-
-            if self.product_base_type != "plate" or "review" not in changes:
-                continue
-
             attr_defs = instance.creator_attributes.attr_defs
+
+            if "review" not in changes:
+                continue
 
             review_value = changes["review"]
             reviewable_source = next(
@@ -308,28 +315,6 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
             reviewable_source.disabled = not review_value
 
             instance.set_create_attr_defs(attr_defs)
-
-    def get_clip_tasks(self, shot_track_item, folder_path):
-        """Tasks a product of the shot can be published to.
-
-        Args:
-            shot_track_item (Optional[hiero.core.TrackItem]): Clip of the
-                shot, the one with the task tags.
-            folder_path (str): Folder path of the shot.
-
-        Returns:
-            dict[str, dict[str, str]]: Task data ('{"type": ...}') by
-                name: the shot clip's task tags, then the tasks the shot
-                already has on the server.
-        """
-        tag_tasks = {}
-        if shot_track_item is not None:
-            # The tags 'CollectShot' gives 'CollectClipTagTasks'
-            tag_tasks = tags.get_tasks_from_tags(
-                lib.get_track_item_tags(shot_track_item)
-            )
-        existing_tasks = _EXISTING_TASKS.get(self.project_name, folder_path)
-        return task_assignment.merge_tasks(tag_tasks, existing_tasks)
 
     def _get_shot_track_item(self, instance):
         """Clip of the instance's shot, the clip itself without a shot.
@@ -350,14 +335,11 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
     def _get_task_attr_def(self, instance):
         creator_attributes = instance.get("creator_attributes") or {}
         current_task = creator_attributes.get("task")
-        tasks = self.get_clip_tasks(
-            self._get_shot_track_item(instance),
-            instance.get("folderPath"),
-        )
+        tasks = _get_clip_tasks(self._get_shot_track_item(instance))
         tooltip = (
             "Task the product is published to. Without a task it is"
             " published to the shot folder only. The tasks are the task"
-            " tags on the shot's clip and the tasks the shot already has."
+            " tags on the shot's clip."
         )
         if not tasks:
             tooltip += (
@@ -702,7 +684,6 @@ OTIO file.
             )
 
         instance_data["task"] = None
-        _EXISTING_TASKS.clear()
 
         # sort selected trackItems by
         sorted_selected_track_items = list()
@@ -741,8 +722,6 @@ OTIO file.
         vertical_clip_match = {}
         vertical_clip_used = {}
 
-        # Convert all clips first: their shot folder paths are known then
-        converted_clips = []
         for idx, track_item in enumerate(sorted_selected_track_items):
             _instance_data = copy.deepcopy(instance_data)
             _instance_data["clip_index"] = track_item.guid()
@@ -768,15 +747,7 @@ OTIO file.
                     track_item, idx)
             )
             _instance_data.update(publish_clip.tag_data)
-            converted_clips.append((track_item, _instance_data))
 
-        # Tasks of all shots on the server in one query
-        _EXISTING_TASKS.prefetch(
-            self.project_name,
-            {data["folderPath"] for _, data in converted_clips},
-        )
-
-        for track_item, _instance_data in converted_clips:
             # Delete any existing instances previously generated for the clip.
             for prev_instance in prev_instances_by_clip.pop(
                 track_item.guid(), []
@@ -892,10 +863,16 @@ OTIO file.
                         creator_attributes["review"] = True
 
                 if creator_id != shot_creator_id:
-                    creator_attributes["task"] = self._get_default_task(
-                        creator,
-                        shot_track_items.get(shot_folder_path, track_item),
-                        sub_instance_data,
+                    # Set once: the user's pick is never changed after
+                    creator_attributes["task"] = (
+                        task_assignment.get_default_task(
+                            _get_clip_tasks(
+                                shot_track_items.get(
+                                    shot_folder_path, track_item)
+                            ),
+                            self.presets.get("task_assignment"),
+                            sub_instance_data["productBaseType"],
+                        )
                     )
 
                 instance = creator.create(
@@ -915,78 +892,6 @@ OTIO file.
             instances.append(instance)
 
         return instances
-
-    def _get_default_task(self, creator, shot_track_item, instance_data):
-        """Task of a plate or audio by the 'task_assignment' settings.
-
-        Args:
-            creator (_HieroInstanceClipCreatorBase): Creator of the product.
-            shot_track_item (hiero.core.TrackItem): Clip of the shot.
-            instance_data (dict): Data of the instance.
-
-        Returns:
-            str: Task name, empty when no task is assigned.
-        """
-        settings = self.presets.get("task_assignment")
-        if not settings or not settings.get("enabled"):
-            return task_assignment.NO_TASK
-
-        product_base_type = (
-            instance_data.get("productBaseType")
-            or creator.product_base_type
-        )
-        tasks = creator.get_clip_tasks(
-            shot_track_item, instance_data.get("folderPath"))
-        task_name = task_assignment.get_default_task(
-            tasks,
-            settings,
-            product_base_type=product_base_type,
-            product_type=instance_data.get("productType") or product_base_type,
-            variant=instance_data.get("variant") or "",
-            logger=self.log,
-        )
-        self.log.debug(
-            f"Default task of {instance_data.get('label')}: '{task_name}'"
-            f" from tasks {list(tasks)}"
-        )
-        return task_name
-
-    def _assign_default_task(self, creator_id, data, track_item):
-        """Assign the task by the settings unless the user picked it.
-
-        Run on the stored data of a plate or audio before its instance is
-        collected: a task tag dropped since, or settings changed since,
-        apply to it.
-
-        Args:
-            creator_id (str): Creator of the instance.
-            data (dict): Instance data, its creator attributes are updated.
-            track_item (hiero.core.TrackItem): Clip of the instance.
-        """
-        if creator_id not in (
-            EditorialPlateInstanceCreator.identifier,
-            EditorialAudioInstanceCreator.identifier,
-        ):
-            return
-        if data.get(_TASK_PICKED_KEY):
-            return
-
-        # Shots are collected first: the shot's clip has the task tags
-        shot_track_item = track_item
-        parent_id = data.get("parent_instance_id")
-        parent = None
-        if parent_id:
-            parent = self.create_context.get_instance_by_id(parent_id)
-        if parent is not None:
-            shot_track_item = (
-                parent.transient_data.get("track_item") or track_item
-            )
-
-        creator = self.create_context.creators[creator_id]
-        creator_attributes = data.setdefault("creator_attributes", {})
-        creator_attributes["task"] = self._get_default_task(
-            creator, shot_track_item, data
-        )
 
     def _create_and_add_instance(self, data, creator_id,
             track_item, instances):
@@ -1008,22 +913,21 @@ OTIO file.
                 "publish_effects" if publish_effects else "ignore_effects"
             )
 
-        self._assign_default_task(creator_id, data, track_item)
-
         creator = self.create_context.creators[creator_id]
         instance = creator.create(data, track_item=track_item)
         self._add_instance_to_context(instance)
         instances.append(instance)
         return instance
 
-    def _get_legacy_instance_data(self, track_item):
-        """Instance data of a legacy (OpenPype) tag of the clip, if any.
+    def _collect_legacy_instance(self, track_item):
+        """Collect a legacy instance from previous creator if any.
+
+        The legacy (OpenPype) tag is not touched during collection. It is
+        converted to AYON tag when the collected instances are stored
+        with 'update_instances'.
 
         Args:
             track_item (obj): The Hiero track_item to inspect.
-
-        Returns:
-            Optional[dict]: Instance data, None without a legacy instance.
         """
         tag = lib.get_trackitem_ayon_tag(
             track_item,
@@ -1120,19 +1024,6 @@ OTIO file.
             if "entity_type" in folder:
                 folder["folder_type"] = folder["entity_type"]
 
-        return instance_data
-
-    def _collect_legacy_instance(self, instance_data, track_item):
-        """Collect a legacy instance from previous creator.
-
-        The legacy (OpenPype) tag is not touched during collection. It is
-        converted to AYON tag when the collected instances are stored
-        with 'update_instances'.
-
-        Args:
-            instance_data (dict): Data from '_get_legacy_instance_data'.
-            track_item (obj): The Hiero track_item of the legacy tag.
-        """
         # Create parent shot instance.
         sub_instance_data = instance_data.copy()
         track_item_duration = track_item.duration()
@@ -1203,8 +1094,6 @@ OTIO file.
                     }
                 }
             )
-            self._assign_default_task(
-                sub_creator_id, sub_instance_data, track_item)
 
             instance = creator.create(
                 sub_instance_data, track_item=track_item)
@@ -1237,10 +1126,8 @@ OTIO file.
             f"current_selection: {current_selection}"
         )
 
-        _EXISTING_TASKS.clear()
         instances = []
         stored_instances = []
-        legacy_instances = []
         for video_track in all_video_tracks:
             for track_item in video_track:
 
@@ -1255,24 +1142,12 @@ OTIO file.
                 # attempt to get AYON tag data
                 tag = lib.get_trackitem_ayon_tag(track_item)
                 if not tag:
-                    legacy_data = self._get_legacy_instance_data(track_item)
-                    if legacy_data is not None:
-                        legacy_instances.append((legacy_data, track_item))
+                    self._collect_legacy_instance(track_item)
                     continue
 
                 tag_data = tags.get_tag_data(tag)
                 for creator_id, data in tag_data.get(_CONTENT_ID, {}).items():
                     stored_instances.append((creator_id, data, track_item))
-
-        # Tasks of all shots on the server in one query
-        folder_paths = {
-            data.get("folderPath") for _, data, _ in stored_instances
-        }
-        folder_paths.update(data["folderPath"] for data, _ in legacy_instances)
-        _EXISTING_TASKS.prefetch(self.project_name, folder_paths)
-
-        for legacy_data, track_item in legacy_instances:
-            self._collect_legacy_instance(legacy_data, track_item)
 
         # Shots first: a plate or audio reads the tasks of its shot's clip
         # (a plate of another track than the shot's with vertical sync)

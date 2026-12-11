@@ -1,8 +1,7 @@
-from ayon_server.settings import (
-    BaseSettingsModel,
-    SettingsField,
-    task_types_enum,
-)
+import re
+
+from pydantic import validator
+from ayon_server.settings import BaseSettingsModel, SettingsField
 
 
 def _clip_product_base_types_enum():
@@ -12,52 +11,40 @@ def _clip_product_base_types_enum():
     ]
 
 
-class TaskAssignmentProfileModel(BaseSettingsModel):
-    _layout = "expanded"
-    product_base_types: list[str] = SettingsField(
-        default_factory=list,
-        title="Product base types",
+class DefaultTaskModel(BaseSettingsModel):
+    _layout = "compact"
+    product_base_type: str = SettingsField(
+        "plate",
+        title="Product base type",
         enum_resolver=_clip_product_base_types_enum,
-        description="Effects of a plate get the task of the plate.",
     )
-    product_types: list[str] = SettingsField(
-        default_factory=list,
-        title="Product types",
-        description="Product types of the plates, regex supported.",
-    )
-    variants: list[str] = SettingsField(
-        default_factory=list,
-        title="Variants",
-        description="Product variants (track names), regex supported.",
-    )
-    task_names: list[str] = SettingsField(
-        default_factory=list,
-        title="Task names",
-        section="Task",
+    default_task: str = SettingsField(
+        "",
+        title="Default task",
         description=(
-            "Picked first, in this order: the first task name the shot "
-            "has is the task of the product."
+            "Task name, or a regex pattern matching the whole task name,"
+            " case-insensitive, e.g. 'comp' or 'comp.*'. The first task"
+            " tag on the shot's clip that matches is preselected."
         ),
     )
-    task_types: list[str] = SettingsField(
-        default_factory=list,
-        title="Task types",
-        enum_resolver=task_types_enum,
-        description=(
-            "Without a matching task name, the first task of the first "
-            "task type the shot has, in this order."
-        ),
-    )
+
+    @validator("default_task")
+    def validate_default_task(cls, value):
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"Default task '{value}' is not a regex: {exc}")
+        return value
 
 
 class TaskAssignmentModel(BaseSettingsModel):
-    """Task of new plate and audio products.
+    """Task preselected for new plate and audio products.
 
     A plate or audio product can be published to a task of its shot: one
-    of the task tags dropped on the shot's clip, or a task the shot already
-    has. The creator offers them in the product's 'Task' attribute. With
-    this enabled, the profile that matches the product best preselects
-    its task; otherwise no task is preselected and the product is
+    of the task tags dropped on the shot's clip, offered in the product's
+    'Task' attribute. With this enabled, the default task of the product
+    base type is preselected when the clip is created. A task the user
+    picks is kept. Otherwise no task is preselected and the product is
     published to the shot folder unless a task is picked.
     """
 
@@ -66,9 +53,9 @@ class TaskAssignmentModel(BaseSettingsModel):
         False,
         title="Preselect task",
     )
-    profiles: list[TaskAssignmentProfileModel] = SettingsField(
+    default_tasks: list[DefaultTaskModel] = SettingsField(
         default_factory=list,
-        title="Profiles",
+        title="Default tasks",
     )
 
 
@@ -192,7 +179,7 @@ DEFAULT_CREATE_SETTINGS = {
             "handleEnd": 10,
             "task_assignment": {
                 "enabled": False,
-                "profiles": [],
+                "default_tasks": [],
             },
         }
     }

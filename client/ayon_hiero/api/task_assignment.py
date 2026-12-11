@@ -2,45 +2,23 @@
 
 A clip product is published to a task of its shot or, without a task, to
 the shot folder only. The tasks it can use are the task tags dropped on
-the shot's clip, which are created with the shot when it is published,
-and the tasks the shot folder already has on the server.
+the shot's clip, which are created with the shot when it is published.
 
 The default task comes from the 'task_assignment' settings of
-'CreateShotClip': the profile that matches the product best (AYON
-profile filtering, 'filter_profiles') picks the first of its task names,
-then of its task types, that the shot has. Other profiles are not tried
-when the shot has none of its tasks.
+'CreateShotClip': the first task tag whose name matches the 'default_task'
+pattern of the product base type. It is set once, when the product is
+created, so a task the user picks is never changed afterwards.
 """
 
-import ayon_api
+import re
 
-from ayon_core.lib import Logger, filter_profiles
+from ayon_core.lib import Logger
 
 # Value of the 'task' creator attribute for publishing without a task
 NO_TASK = ""
 NO_TASK_LABEL = "< No task >"
 
 log = Logger.get_logger(__name__)
-
-
-def merge_tasks(tag_tasks, existing_tasks):
-    """Tasks of a shot: its task tags, then its tasks on the server.
-
-    Args:
-        tag_tasks (dict[str, dict]): Tasks of the shot clip's task tags.
-        existing_tasks (dict[str, dict]): Tasks of the shot folder on the
-            server.
-
-    Returns:
-        dict[str, dict]: Task data ('{"type": ...}') by task name. A task
-            in both keeps the type of the server task.
-    """
-    tasks = {}
-    for task_name, task_data in tag_tasks.items():
-        tasks[task_name] = existing_tasks.get(task_name, task_data)
-    for task_name, task_data in existing_tasks.items():
-        tasks.setdefault(task_name, task_data)
-    return tasks
 
 
 def get_task_enum_items(tasks, current_task=None):
@@ -73,112 +51,34 @@ def get_task_enum_items(tasks, current_task=None):
     return items
 
 
-def get_default_task(
-    tasks,
-    task_assignment,
-    product_base_type,
-    product_type,
-    variant,
-    logger=None,
-):
-    """Task a new clip product is assigned to by the settings.
+def get_default_task(tasks, task_assignment, product_base_type):
+    """Task preselected for a product by the 'task_assignment' settings.
 
     Args:
-        tasks (dict[str, dict]): Tasks of the shot by name, in priority
-            order for task types (task tags first).
-        task_assignment (dict): 'task_assignment' settings of
+        tasks (Iterable[str]): Task names of the shot, in the order of its
+            task tags.
+        task_assignment (Optional[dict]): 'task_assignment' settings of
             'CreateShotClip'.
-        product_base_type (str): 'plate' or 'audio'.
-        product_type (str): Product type of the product.
-        variant (str): Variant of the product.
-        logger (Optional[logging.Logger]): Logger of the profile filter.
+        product_base_type (str): Product base type, e.g. 'plate'.
 
     Returns:
-        str: Task name, 'NO_TASK' when the feature is disabled, no profile
-            matches or the shot has none of the profile's tasks.
+        str: The first task whose whole name matches a 'default_task'
+            pattern of the product base type (regex, case-insensitive),
+            NO_TASK without one or with the settings disabled.
     """
-    if not tasks or not task_assignment:
-        return NO_TASK
-    if not task_assignment.get("enabled"):
+    if not task_assignment or not task_assignment.get("enabled"):
         return NO_TASK
 
-    profile = filter_profiles(
-        task_assignment.get("profiles") or [],
-        {
-            "product_base_types": product_base_type,
-            "product_types": product_type,
-            "variants": variant,
-        },
-        logger=logger or log,
-    )
-    if not profile:
-        return NO_TASK
-
-    task_names_by_lower = {name.lower(): name for name in tasks}
-    for task_name in profile.get("task_names") or []:
-        task_name = task_names_by_lower.get(task_name.strip().lower())
-        if task_name:
-            return task_name
-
-    for task_type in profile.get("task_types") or []:
-        task_type = task_type.lower()
-        for task_name, task_data in tasks.items():
-            if (task_data.get("type") or "").lower() == task_type:
+    for item in task_assignment.get("default_tasks") or []:
+        pattern = item.get("default_task")
+        if not pattern or item.get("product_base_type") != product_base_type:
+            continue
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error as exc:
+            log.warning(f"Default task '{pattern}' is not a regex: {exc}")
+            continue
+        for task_name in tasks:
+            if regex.fullmatch(task_name):
                 return task_name
     return NO_TASK
-
-
-class ExistingTasksCache:
-    """Tasks of the shot folders on the server, by folder path.
-
-    Filled with one query for all folder paths that are not cached yet.
-    A shot that is not on the server yet has no tasks.
-    """
-
-    def __init__(self):
-        self._tasks_by_path = {}
-
-    def clear(self):
-        self._tasks_by_path.clear()
-
-    def prefetch(self, project_name, folder_paths):
-        """Query the tasks of the folder paths that are not cached."""
-        missing = {
-            folder_path
-            for folder_path in folder_paths
-            if folder_path
-            and (project_name, folder_path) not in self._tasks_by_path
-        }
-        if not project_name or not missing:
-            return
-
-        for folder_path in missing:
-            self._tasks_by_path[(project_name, folder_path)] = {}
-
-        try:
-            tasks_by_path = ayon_api.get_tasks_by_folder_paths(
-                project_name,
-                list(missing),
-                fields={"name", "taskType"},
-            )
-        except Exception:
-            log.warning(
-                "Could not get the tasks of the shots from the server.",
-                exc_info=True,
-            )
-            return
-
-        for folder_path, task_entities in tasks_by_path.items():
-            self._tasks_by_path[(project_name, folder_path)] = {
-                task_entity["name"]: {"type": task_entity["taskType"]}
-                for task_entity in task_entities or []
-            }
-
-    def get(self, project_name, folder_path):
-        """Tasks of a folder on the server.
-
-        Returns:
-            dict[str, dict[str, str]]: Task data ('{"type": ...}') by name.
-        """
-        self.prefetch(project_name, [folder_path])
-        return dict(self._tasks_by_path.get((project_name, folder_path), {}))
