@@ -5,6 +5,7 @@ The creators run on a real timeline with the stub create context of
 emulated: the instances are collected again, then auto-created.
 """
 
+import functools
 import subprocess
 
 import pyblish.api
@@ -23,6 +24,7 @@ from test_clip_task_assignment import (
     run_create,
 )
 
+from ayon_core.pipeline.create import ParentFlags
 from ayon_hiero.api import tags
 
 # Fixtures of the task assignment tests: the clip creator module and an
@@ -64,7 +66,9 @@ def create_shots(create_module, task_assignment=None):
     return clip_creator.create_context
 
 
-def make_frame_creator(context):
+def make_frame_creator(context, settings=None):
+    """The frame creator in a create context; its callbacks are kept in
+    'context.callbacks' to be called like the create context does."""
     from ayon_hiero.plugins.create.create_frame_reference import (
         CreateFrameReference,
     )
@@ -74,8 +78,14 @@ def make_frame_creator(context):
         "name": context.project_name,
         "taskTypes": [],
     }
-    context.add_instances_added_callback = lambda callback: None
-    creator = CreateFrameReference(FRAME_SETTINGS, context)
+    context.callbacks = {}
+    context.add_instances_added_callback = functools.partial(
+        context.callbacks.__setitem__, "instances_added"
+    )
+    context.add_value_changed_callback = functools.partial(
+        context.callbacks.__setitem__, "value_changed"
+    )
+    creator = CreateFrameReference(settings or FRAME_SETTINGS, context)
     context.creators[creator.identifier] = creator
     return creator
 
@@ -130,6 +140,10 @@ def test_tag_above_shot_makes_image_product(create_module, timeline):
     assert frame["productType"] == "image"
     assert frame["folderPath"] == shot["folderPath"]
     assert frame.parent_instance_id == shot.id
+    # Disabled and removed with its shot
+    assert frame.parent_flags == (
+        ParentFlags.share_active | ParentFlags.parent_lifetime
+    )
     assert frame.has_promised_context
     # The tag keeps the instance for the next refresh
     assert tags.get_tag_data(tag)[INSTANCE_KEY]["instance_id"] == frame.id
@@ -231,6 +245,89 @@ def test_copied_tag_gets_own_instance(create_module, timeline):
     assert len({frame.id for frame in frames(creator)}) == 2
 
 
+def test_copy_outside_shots_keeps_instance(create_module, timeline):
+    """The copy of a tag over a gap doesn't take the original's product."""
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010", timeline_in=10)
+    context = create_shots(create_module)
+    tag = add_frame_tag(timeline.sequence, 20)
+    (frame,) = frames(refresh(create_module, context))
+
+    add_frame_tag(timeline.sequence, 2, metadata=tags.get_tag_data(tag))
+    creator = refresh(create_module)
+
+    (copied,) = frames(creator)
+    assert copied.id == frame.id
+    assert shot_names(creator) == [("sh010", "imageFrame1011")]
+
+
+def test_frames_of_shots_created_later(create_module, timeline):
+    """Shots made in the publisher get their frames without a refresh."""
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010")
+    add_frame_tag(timeline.sequence, 5)
+    clip_creator = make_clip_creator(create_module)
+    context = clip_creator.create_context
+    creator = refresh(create_module, context)
+    assert frames(creator) == []
+
+    run_create(clip_creator)
+    context.callbacks["instances_added"](
+        {"instances": products(context.instances, SHOT_ID)}
+    )
+
+    assert shot_names(creator) == [("sh010", "imageFrame1006")]
+
+
+def test_frame_follows_shot_start_frame(create_module, timeline):
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010")
+    context = create_shots(create_module)
+    add_frame_tag(timeline.sequence, 5)
+    creator = refresh(create_module, context)
+
+    (shot,) = products(context.instances, SHOT_ID)
+    shot["creator_attributes"]["workfileFrameStart"] = 2001
+    context.callbacks["value_changed"](
+        {
+            "changes": [
+                {
+                    "instance": shot,
+                    "changes": {
+                        "creator_attributes": {"workfileFrameStart": 2001}
+                    },
+                }
+            ]
+        }
+    )
+
+    assert shot_names(creator) == [("sh010", "imageFrame2006")]
+
+
+def test_product_name_template_with_task(create_module, timeline):
+    """A template that needs the task falls back to the default one."""
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010")
+    context = create_shots(create_module)
+    add_frame_tag(timeline.sequence, 5)
+    profile = {
+        "product_base_types": [],
+        "product_types": [],
+        "host_names": [],
+        "task_names": [],
+        "task_types": [],
+        "template": "{product[type]}{Task}{Variant}",
+    }
+    settings = {
+        "core": {"tools": {"creator": {"product_name_profiles": [profile]}}}
+    }
+    creator = make_frame_creator(context, settings)
+    creator.collect_instances()
+    creator.create()
+
+    assert shot_names(creator) == [("sh010", "imageFrame1006")]
+
+
 def test_removed_instance_removes_tag(create_module, timeline):
     track = timeline.add_track("V1")
     timeline.add_clip(track, "sh010")
@@ -297,7 +394,9 @@ def test_project_frame_main_tag_is_renamed(timeline, monkeypatch):
 # --- Publish ---
 
 
-def _publish_frame(create_module, timeline, disabled_plate=False):
+def _publish_frame(
+    create_module, timeline, disabled_plate=False, shot_folder=None
+):
     """Publish collection of a frame of a clip with too little media
     for the head handle, and the task tag preselected for the plate."""
     track = timeline.add_track("V1")
@@ -316,6 +415,10 @@ def _publish_frame(create_module, timeline, disabled_plate=False):
                 publish_context.remove(instance)
         publish_context.data["create_context"] = context
     _collect(publish_context)
+    if shot_folder:
+        # The shot's folder changed in the publisher
+        for shot_data in publish_context.data["editorialSharedData"].values():
+            shot_data["folderPath"] = shot_folder
     (frame,) = [
         instance
         for instance in publish_context
@@ -349,6 +452,14 @@ def test_publish_frame_with_disabled_plate(create_module, timeline):
     _, _, frame = _publish_frame(create_module, timeline, disabled_plate=True)
 
     assert frame.data["task"] == "compositing"
+
+
+def test_publish_frame_to_changed_shot_folder(create_module, timeline):
+    _, _, frame = _publish_frame(
+        create_module, timeline, shot_folder="/shots/sq01/sh999"
+    )
+
+    assert frame.data["folderPath"] == "/shots/sq01/sh999"
 
 
 def _extract(track_item, frame, output_format, tmp_path):

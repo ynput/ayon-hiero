@@ -18,7 +18,13 @@ class CollectFrameReference(pyblish.api.InstancePlugin):
     hosts = ["hiero"]
     families = ["image"]
 
-    SHOT_KEYS = ("fps", "resolutionWidth", "resolutionHeight", "pixelAspect")
+    SHOT_KEYS = (
+        "folderPath",
+        "fps",
+        "resolutionWidth",
+        "resolutionHeight",
+        "pixelAspect",
+    )
 
     def process(self, instance):
         if (

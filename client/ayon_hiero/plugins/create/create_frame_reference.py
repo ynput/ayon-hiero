@@ -5,6 +5,8 @@ from ayon_core.pipeline.create import (
     AutoCreator,
     CreatedInstance,
     ParentFlags,
+    TaskNotSetError,
+    TemplateFillError,
 )
 
 from ayon_hiero.api import lib, tags
@@ -121,7 +123,7 @@ class CreateFrameReference(AutoCreator):
             self.create()
 
     def _on_value_changed(self, event):
-        """Number the frames again when a shot's start frame changes."""
+        """Follow a shot whose start frame or folder changes."""
         for item in event["changes"]:
             instance = item["instance"]
             if (
@@ -129,8 +131,10 @@ class CreateFrameReference(AutoCreator):
                 or instance.creator_identifier != SHOT_CREATOR_ID
             ):
                 continue
-            changes = item["changes"].get("creator_attributes", {})
-            if "workfileFrameStart" in changes:
+            changes = item["changes"]
+            if "folderPath" in changes or "workfileFrameStart" in (
+                changes.get("creator_attributes") or {}
+            ):
                 self.create()
                 return
 
@@ -185,8 +189,10 @@ class CreateFrameReference(AutoCreator):
 
             if shot is None:
                 if instance is not None:
-                    # Keep the tag and its data, only hide the instance
+                    # Keep the tag and its data, only hide the instance;
+                    #   a copy of the tag above a shot gets it again
                     self._remove_instance_from_context(instance)
+                    instances_by_id.pop(instance.id)
                 self.log.warning(
                     f"'{tag.name()}' tag on frame {frame} of"
                     f" '{sequence.name()}' is not above a shot clip,"
@@ -318,12 +324,22 @@ class CreateFrameReference(AutoCreator):
 
     def _get_frame_product_name(self, variant):
         # No folder and task entity: the shot may be created by the publish
-        return self.get_product_name(
-            self.create_context.get_current_project_name(),
-            None,
-            None,
-            variant,
-        )
+        try:
+            return self.get_product_name(
+                self.create_context.get_current_project_name(),
+                None,
+                None,
+                variant,
+            )
+        except (TaskNotSetError, TemplateFillError):
+            # The template of the project needs the task or the folder
+            product_name = f"{self.product_type}{variant[:1].upper()}"
+            product_name += variant[1:]
+            self.log.warning(
+                "Product name template needs a task or a folder, which a"
+                f" frame reference has not, '{product_name}' is used."
+            )
+            return product_name
 
     @staticmethod
     def _get_label(data):
