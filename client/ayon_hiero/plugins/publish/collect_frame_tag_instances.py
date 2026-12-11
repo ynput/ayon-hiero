@@ -16,7 +16,8 @@ class CollectFrameTagInstances(pyblish.api.ContextPlugin):
     }
     """
 
-    order = pyblish.api.CollectorOrder
+    # After 'CollectPlate' adds the 'clip' family this plugin needs.
+    order = pyblish.api.CollectorOrder - 0.47
     label = "Collect Frames"
     hosts = ["hiero"]
     families = ["clip"]
@@ -105,7 +106,7 @@ class CollectFrameTagInstances(pyblish.api.ContextPlugin):
 
         # first collect all available product tag frames
         product_data = {}
-        context_folder_path = context.data["folderEntity"]["path"]
+        context_folder_path = context.data["folderPath"]
 
         for tag_data in sequence_tags:
             frame = int(tag_data["start"])
@@ -143,6 +144,7 @@ class CollectFrameTagInstances(pyblish.api.ContextPlugin):
                 "family": product_base_type,
                 "families": [product_base_type, "frame"],
                 "folderPath": product_data["folderPath"],
+                "task": self._context.data["task"],
                 "productName": name,
                 "format": product_data["format"],
                 "frames": product_data["frames"]
