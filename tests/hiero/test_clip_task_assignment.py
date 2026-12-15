@@ -147,6 +147,20 @@ def timeline(project, frame_coded_sequence, monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def server_tasks(monkeypatch):
+    """Task entities of the shots on the server, by folder path."""
+    import ayon_api
+
+    tasks_by_path = {}
+
+    def _get_tasks(project_name, folder_paths, **_kwargs):
+        return {path: tasks_by_path.get(path, []) for path in folder_paths}
+
+    monkeypatch.setattr(ayon_api, "get_tasks_by_folder_paths", _get_tasks)
+    return tasks_by_path
+
+
 @pytest.fixture
 def audio_track(timeline, tmp_path):
     """Audio track with a clip: needed to create audio products."""
@@ -544,6 +558,43 @@ def test_removed_task_tag_keeps_task(create_module, timeline):
         ("", "< No task >"),
         ("compositing", "compositing (not on the shot)"),
     ]
+
+
+def test_collect_offers_tasks_of_existing_shot(
+    create_module, timeline, server_tasks
+):
+    item = timeline.add_clip(timeline.add_track("V1"), "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    (plate,) = products(
+        run_create(make_clip_creator(create_module)), PLATE_ID
+    )
+    # The shot already has tasks on the server, one without a task tag
+    server_tasks[plate["folderPath"]] = [
+        {"name": "compositing", "taskType": "Compositing"},
+        {"name": "roto", "taskType": "Roto"},
+    ]
+
+    plate = _collect_plate(create_module)
+
+    assert task_items(plate) == [
+        ("", "< No task >"),
+        ("compositing", "compositing (Compositing)"),
+        ("roto", "roto (Roto)"),
+    ]
+
+
+def test_create_offers_tasks_of_existing_shot(
+    create_module, timeline, server_tasks
+):
+    timeline.add_clip(timeline.add_track("V1"), "sh010")
+    server_tasks["/shots/sq01/sh010"] = [{"name": "roto", "taskType": "Roto"}]
+
+    (plate,) = products(
+        run_create(make_clip_creator(create_module)), PLATE_ID
+    )
+
+    assert plate["folderPath"] == "/shots/sq01/sh010"
+    assert task_items(plate) == [("", "< No task >"), ("roto", "roto (Roto)")]
 
 
 def _add_legacy_tag(track_item, folder_path):

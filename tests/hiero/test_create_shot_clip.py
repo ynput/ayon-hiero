@@ -11,6 +11,7 @@ creators just keep the data they are given) and the timeline selection.
 
 import types
 
+import ayon_api
 import hiero.core
 import pytest
 
@@ -51,7 +52,7 @@ class _StubInstanceCreator:
         self.identifier = identifier
         self.created = []
 
-    def create(self, instance_data, track_item=None):
+    def create(self, instance_data, track_item=None, server_tasks=None):
         instance = _StubInstance(instance_data)
         instance.transient_data["track_item"] = track_item
         self.created.append(instance)
@@ -82,6 +83,14 @@ def creator(monkeypatch, make_shot):
         lib, "get_current_sequence", lambda *args, **kwargs: item.parentSequence()
     )
     monkeypatch.setattr(lib, "get_track_items", lambda *args, **kwargs: [item])
+    # No shot on the server
+    monkeypatch.setattr(
+        ayon_api,
+        "get_tasks_by_folder_paths",
+        lambda project_name, folder_paths, **kwargs: {
+            path: [] for path in folder_paths
+        },
+    )
 
     instance_creators = {
         creator_class.identifier: _StubInstanceCreator(creator_class.identifier)
@@ -94,7 +103,7 @@ def creator(monkeypatch, make_shot):
     clip_creator = object.__new__(CreateShotClip)
     clip_creator.presets = PRESETS
     clip_creator.create_context = types.SimpleNamespace(
-        creators=instance_creators, instances=[]
+        creators=instance_creators, instances=[], project_name="ayon_tests"
     )
     clip_creator._add_instance_to_context = lambda instance: None
     clip_creator.item = item
