@@ -16,7 +16,6 @@ from ayon_core.host import (
 )
 from ayon_core.lib import Logger
 from ayon_core.pipeline import (
-    schema,
     register_creator_plugin_path,
     register_loader_plugin_path,
     AVALON_CONTAINER_ID,
@@ -236,7 +235,8 @@ def parse_container(item, validate=True):
     Args:
         item (hiero.core.TrackItem or hiero.core.VideoTrack):
             A containerised track item.
-        validate (bool)[optional]: validating with container schema
+        validate (bool)[optional]: Not used. Kept for backwards
+            compatibility.
 
     Returns:
         dict: The container schema data for input containerized track item.
@@ -249,9 +249,6 @@ def parse_container(item, validate=True):
             or data.get("id") != AYON_CONTAINER_ID
         ):
             return
-
-        if validate and data.get("schema"):
-            schema.validate(data)
 
         # If not all required data return the empty container
         required = ['schema', 'id', 'name',
