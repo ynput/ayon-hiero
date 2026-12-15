@@ -96,6 +96,7 @@ class CollectFrameTagInstances(pyblish.api.ContextPlugin):
                     product_base_types = tag_data.get("family")
 
             if product_base_types == "frame":
+                tag_data["start"] = tag.inTime()
                 sequence_tags.append(tag_data)
 
         self.log.debug("__ sequence_tags: {}".format(

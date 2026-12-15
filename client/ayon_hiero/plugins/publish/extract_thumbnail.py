@@ -71,6 +71,7 @@ class ExtractThumbnail(publish.Extractor):
             'files': thumb_file,
             'stagingDir': staging_dir,
             'name': "thumbnail",
+            'outputName': "thumbnail",
             'thumbnail': True,
             'ext': "png"
         }

@@ -169,6 +169,66 @@ def get_legacy_tag_data(tag):
     return data
 
 
+def get_task_from_tag(tag):
+    """Task name and type of a task tag.
+
+    Task tags come from the '[Tasks]' bin of the project tags, one tag
+    per project task type. The tag label is the task name, so a user can
+    rename a dropped tag to name the task.
+
+    Args:
+        tag (hiero.core.Tag): Tag of a track item.
+
+    Returns:
+        Optional[tuple[str, str]]: Task name and task type, None when
+            the tag is not a task tag.
+    """
+    metadata = dict(tag.metadata())
+    task_name = metadata.get("tag.label") or tag.name()
+    json_metadata = metadata.get(_JSON_METADATA_KEY)
+    if json_metadata:
+        try:
+            data = json.loads(json_metadata)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        # NOTE 'productBaseType' was added after 'json_metadata'
+        product_base_type = (
+            data.get("productBaseType") or data.get("productType")
+        )
+        if product_base_type != "task":
+            return None
+        return task_name, data.get("type")
+
+    # Backward compatibility for older tags
+    product_type = metadata.get("tag.productType")
+    if product_type is None:
+        product_type = metadata.get("tag.family", "")
+    if "task" not in product_type:
+        return None
+    return task_name, metadata.get("tag.type", "")
+
+
+def get_tasks_from_tags(tags):
+    """Tasks of the task tags, in the order of the tags.
+
+    Args:
+        tags (Iterable[hiero.core.Tag]): Tags of a track item.
+
+    Returns:
+        dict[str, dict[str, str]]: Task type by task name,
+            '{"compositing": {"type": "Compositing"}}'.
+    """
+    tasks = {}
+    for tag in tags or []:
+        task = get_task_from_tag(tag)
+        if task:
+            task_name, task_type = task
+            tasks[task_name] = {"type": task_type}
+    return tasks
+
+
 def get_workfile_bin(
         create: bool = False,
     ) -> Optional[hiero.core.Tag]:

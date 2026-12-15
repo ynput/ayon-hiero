@@ -62,12 +62,14 @@ class KnobModel(BaseSettingsModel):
     _layout = "expanded"
 
     type: str = SettingsField(
+        "",
         title="Type",
         description="Switch between different knob types",
         enum_resolver=lambda: knob_types_enum,
         conditional_enum=True
     )
     name: str = SettingsField(
+        "",
         title="Name",
         placeholder="Name"
     )

@@ -1,4 +1,62 @@
+import re
+
+from pydantic import validator
 from ayon_server.settings import BaseSettingsModel, SettingsField
+
+
+def _clip_product_base_types_enum():
+    return [
+        {"value": "plate", "label": "Plate (and its effects)"},
+        {"value": "audio", "label": "Audio"},
+    ]
+
+
+class DefaultTaskModel(BaseSettingsModel):
+    _layout = "compact"
+    product_base_type: str = SettingsField(
+        "plate",
+        title="Product base type",
+        enum_resolver=_clip_product_base_types_enum,
+    )
+    default_task: str = SettingsField(
+        "",
+        title="Default task",
+        description=(
+            "Task name, or a regex pattern matching the whole task name,"
+            " case-insensitive, e.g. 'comp' or 'comp.*'. The first task"
+            " tag on the shot's clip that matches is preselected."
+        ),
+    )
+
+    @validator("default_task")
+    def validate_default_task(cls, value):
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"Default task '{value}' is not a regex: {exc}")
+        return value
+
+
+class TaskAssignmentModel(BaseSettingsModel):
+    """Task preselected for new plate and audio products.
+
+    A plate or audio product can be published to a task of its shot: one
+    of the task tags dropped on the shot's clip, offered in the product's
+    'Task' attribute. With this enabled, the default task of the product
+    base type is preselected when the clip is created. A task the user
+    picks is kept. Otherwise no task is preselected and the product is
+    published to the shot folder unless a task is picked.
+    """
+
+    _isGroup = True
+    enabled: bool = SettingsField(
+        False,
+        title="Preselect task",
+    )
+    default_tasks: list[DefaultTaskModel] = SettingsField(
+        default_factory=list,
+        title="Default tasks",
+    )
 
 
 class CreateShotClipModels(BaseSettingsModel):
@@ -71,6 +129,11 @@ class CreateShotClipModels(BaseSettingsModel):
         10,
         title="Handle end (tail)"
     )
+    task_assignment: TaskAssignmentModel = SettingsField(
+        default_factory=TaskAssignmentModel,
+        title="Product task assignment",
+        section="Product Task",
+    )
 
 
 class CollectShotClipInstancesModels(BaseSettingsModel):
@@ -113,7 +176,11 @@ DEFAULT_CREATE_SETTINGS = {
             "vSyncOn": False,
             "workfileFrameStart": 1001,
             "handleStart": 10,
-            "handleEnd": 10
+            "handleEnd": 10,
+            "task_assignment": {
+                "enabled": False,
+                "default_tasks": [],
+            },
         }
     }
 }
