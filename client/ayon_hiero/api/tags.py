@@ -60,8 +60,10 @@ def tag_data():
         FRAME_REFERENCE_TAG_NAME: {
             "editable": "1",
             "note": (
-                "Drop on a frame above a shot clip to publish the frame as"
-                " an image product of the shot."
+                "Drop on the viewer over a shot clip and pick 'Tag this"
+                " frame' to publish the frame as an image product of the"
+                " shot. The 'Frame Reference' creator of the publisher"
+                " tags the frame under the playhead."
             ),
             "icon": "z_layer_main.png",
             "metadata": {
@@ -70,6 +72,28 @@ def tag_data():
             }
         }
     }
+
+
+def add_frame_reference_tag(sequence, frame):
+    """Tag a frame of the sequence with a 'Frame Reference' tag.
+
+    Args:
+        sequence (hiero.core.Sequence): Sequence to tag.
+        frame (int): Frame of the sequence.
+
+    Returns:
+        hiero.core.Tag: The tag on the sequence.
+    """
+    tag = create_tag(
+        FRAME_REFERENCE_TAG_NAME, tag_data()[FRAME_REFERENCE_TAG_NAME]
+    )
+    sequence.addTagToRange(tag, frame, frame)
+    # The sequence holds a copy of the tag
+    return next(
+        tag
+        for tag in reversed(sequence.tags())
+        if int(tag.inTime()) == frame and is_frame_reference_tag(tag)
+    )
 
 
 def is_frame_reference_tag(tag):

@@ -10,7 +10,8 @@ class CollectFrameReference(pyblish.api.InstancePlugin):
     """Clip, frame and task of a 'Frame Reference' image product.
 
     The image is the frame of the shot's clip under the tag, published to
-    the shot with the task of the plate of that clip.
+    the shot with the task picked on the frame. Frames made before they had
+    a task of their own take the task of the plate of that clip.
     """
 
     order = pyblish.api.CollectorOrder - 0.47
@@ -67,7 +68,13 @@ class CollectFrameReference(pyblish.api.InstancePlugin):
             }
         )
 
-        instance.data["task"] = self._get_plate_task(context, clip_index)
+        creator_attributes = instance.data.get("creator_attributes") or {}
+        if "task" in creator_attributes:
+            # Empty for the shot folder only
+            instance.data["task"] = creator_attributes["task"] or None
+        else:
+            # Made before the frames had a task of their own
+            instance.data["task"] = self._get_plate_task(context, clip_index)
         self.log.debug(
             f"{instance} is frame {instance.data['sequenceFrame']} of the"
             f" sequence, {frame} of the shot, task:"
