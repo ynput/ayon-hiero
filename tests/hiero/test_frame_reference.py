@@ -6,6 +6,7 @@ emulated: the instances are collected again, then auto-created.
 """
 
 import functools
+import os
 import subprocess
 
 import pyblish.api
@@ -701,6 +702,92 @@ def _extract(track_item, frame, output_format, tmp_path):
     (representation,) = instance.data["representations"]
     assert representation["files"] == f"imageFrame1006.{output_format}"
     return tmp_path / representation["files"]
+
+
+def _extract_instance(track_item, frame, tmp_path):
+    context = pyblish.api.Context()
+    instance = context.create_instance("imageFrame1006")
+    instance.data.update(
+        {
+            "productName": "imageFrame1006",
+            "trackItem": track_item,
+            "sequenceFrame": frame,
+            "format": "png",
+            "stagingDir": str(tmp_path),
+        }
+    )
+    plugin = load_publish_plugin("extract_frames.py", "ExtractFrames")
+    plugin().process(instance)
+    return instance
+
+
+def test_extract_frame_thumbnail_source(make_shot, pixel_average, tmp_path):
+    """The thumbnail is the clip's thumbnail of the tagged frame."""
+    from qtpy import QtGui
+
+    item = make_shot(source_in=20, source_out=69)
+    first = tmp_path / "first"
+    last = tmp_path / "last"
+    first.mkdir()
+    last.mkdir()
+
+    source = _extract_instance(item, 5, first).data["thumbnailSource"]
+    later = _extract_instance(item, 45, last).data["thumbnailSource"]
+
+    assert source.endswith("imageFrame1006_thumbnail_source.png")
+    # Clip frame 25, not the middle of the clip a plate thumbnail shows
+    expected = tmp_path / "expected.png"
+    image = None
+    for layer_name in ("rgb", "colour"):
+        try:
+            image = item.thumbnail(25, layer_name)
+            break
+        except RuntimeError:
+            continue
+    assert isinstance(image, QtGui.QImage)
+    image.save(str(expected), "png")
+    assert pixel_average(source) == pixel_average(expected)
+    # The red channel codes the frame
+    assert pixel_average(later)[0] > pixel_average(source)[0]
+
+
+def test_frame_thumbnail_made_by_ayon_core(make_shot, tmp_path):
+    """ayon-core's 'ExtractThumbnailFromSource' makes the thumbnail."""
+    import importlib.util
+
+    import ayon_core
+
+    item = make_shot(source_in=20, source_out=69)
+    instance = _extract_instance(item, 5, tmp_path)
+    instance.context.data.update(
+        {
+            "project_settings": {
+                "core": {"reviewable_layers": {"review_layers": []}}
+            },
+            "cleanupFullPaths": [],
+        }
+    )
+    path = os.path.join(
+        os.path.dirname(ayon_core.__file__),
+        "plugins",
+        "publish",
+        "extract_thumbnail_from_source.py",
+    )
+    spec = importlib.util.spec_from_file_location("_core_thumbnail", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    plugin_class = module.ExtractThumbnailFromSource
+    # Runs after the frame is extracted
+    extract_frames = load_publish_plugin("extract_frames.py", "ExtractFrames")
+    assert plugin_class.order > extract_frames.order
+    plugin_class().process(instance)
+
+    image, thumbnail = instance.data["representations"]
+    assert thumbnail["name"] == "thumbnail"
+    assert thumbnail["thumbnail"] is True
+    # Not published as a representation of the image product
+    assert "delete" in thumbnail["tags"]
+    assert os.path.exists(instance.data["thumbnailPath"])
 
 
 def test_extract_frame_of_sequence(make_shot, pixel_average, tmp_path):

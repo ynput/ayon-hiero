@@ -13,9 +13,15 @@ class ExtractFrames(publish.Extractor):
 
     The frame is read from the media of the shot's clip, at the frame of
     the sequence the tag is on.
+
+    The thumbnail of the version is the clip's thumbnail of that frame, as
+    the viewer shows it: it is given as 'thumbnailSource' to ayon-core's
+    'ExtractThumbnailFromSource', which makes the thumbnail representation
+    and the version thumbnail from it.
     """
 
-    order = pyblish.api.ExtractorOrder
+    # Before ayon-core's 'ExtractThumbnailFromSource'
+    order = pyblish.api.ExtractorOrder - 0.001
     label = "Extract Frames"
     hosts = ["hiero"]
     families = ["frame"]
@@ -30,10 +36,11 @@ class ExtractFrames(publish.Extractor):
         track_item = instance.data["trackItem"]
         media_source = track_item.source().mediaSource()
         input_path = media_source.fileinfos()[0].filename()
-        input_frame = int(
+        # Frame of the clip, counted from its first media frame
+        clip_frame = int(
             track_item.mapTimelineToSource(instance.data["sequenceFrame"])
-            + media_source.startTime()
         )
+        input_frame = clip_frame + int(media_source.startTime())
 
         args = get_oiio_tool_args("oiiotool")
         ext = os.path.splitext(input_path)[1][1:].lower()
@@ -64,3 +71,38 @@ class ExtractFrames(publish.Extractor):
                 "stagingDir": staging_dir,
             }
         ]
+
+        thumbnail_path = self._save_clip_thumbnail(
+            track_item,
+            clip_frame,
+            os.path.join(
+                staging_dir,
+                f"{instance.data['productName']}_thumbnail_source.png",
+            ),
+        )
+        # The image itself without a clip thumbnail, not colour managed
+        instance.data["thumbnailSource"] = thumbnail_path or output_path
+
+    def _save_clip_thumbnail(self, track_item, clip_frame, path):
+        """Save the clip's thumbnail of a frame, as the viewer shows it.
+
+        Returns:
+            Optional[str]: The path, None when the clip has no thumbnail.
+        """
+        # Hiero > 16.0 changed thumbnail default layer from "colour" to "rgb"
+        for layer_name in ("rgb", "colour"):
+            try:
+                qimage = track_item.thumbnail(clip_frame, layer_name)
+                break
+            except RuntimeError:
+                continue
+        else:
+            qimage = None
+
+        if qimage is None or qimage.isNull() or not qimage.save(path, "png"):
+            self.log.warning(
+                f"No thumbnail of frame {clip_frame} of '{track_item.name()}',"
+                " the thumbnail is made from the extracted image."
+            )
+            return None
+        return path
