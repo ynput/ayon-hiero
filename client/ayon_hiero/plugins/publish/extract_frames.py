@@ -17,7 +17,9 @@ class ExtractFrames(publish.Extractor):
     The thumbnail of the version is the clip's thumbnail of that frame, as
     the viewer shows it: it is given as 'thumbnailSource' to ayon-core's
     'ExtractThumbnailFromSource', which makes the thumbnail representation
-    and the version thumbnail from it.
+    and the version thumbnail from it. The same image is the reviewable of
+    the version on the server ('webreview', uploaded by ayon-core's
+    'IntegrateAYONReview'), not published as a file of the product.
     """
 
     # Before ayon-core's 'ExtractThumbnailFromSource'
@@ -26,6 +28,8 @@ class ExtractFrames(publish.Extractor):
     hosts = ["hiero"]
     families = ["frame"]
     movie_extensions = ["mov", "mp4"]
+    # Images the server previews as a reviewable
+    review_extensions = ["png", "jpg", "jpeg"]
 
     def process(self, instance):
         staging_dir = self.staging_dir(instance)
@@ -82,6 +86,31 @@ class ExtractFrames(publish.Extractor):
         )
         # The image itself without a clip thumbnail, not colour managed
         instance.data["thumbnailSource"] = thumbnail_path or output_path
+
+        review_path = thumbnail_path
+        if (
+            review_path is None
+            and output_ext.lower() in self.review_extensions
+        ):
+            review_path = output_path
+        if review_path is None:
+            self.log.warning(
+                f"No reviewable for '{output_path}': the server previews"
+                f" only {', '.join(self.review_extensions)} images."
+            )
+            return
+        review_ext = os.path.splitext(review_path)[1][1:]
+        instance.data["representations"].append(
+            {
+                "name": "webreview",
+                "ext": review_ext,
+                "files": os.path.basename(review_path),
+                "stagingDir": os.path.dirname(review_path),
+                "outputName": "webreview",
+                # Uploaded to the server, not published with the product
+                "tags": ["webreview", "delete"],
+            }
+        )
 
     def _save_clip_thumbnail(self, track_item, clip_frame, path):
         """Save the clip's thumbnail of a frame, as the viewer shows it.

@@ -699,7 +699,11 @@ def _extract(track_item, frame, output_format, tmp_path):
     )
     plugin = load_publish_plugin("extract_frames.py", "ExtractFrames")
     plugin().process(instance)
-    (representation,) = instance.data["representations"]
+    (representation,) = [
+        repre
+        for repre in instance.data["representations"]
+        if repre["name"] != "webreview"
+    ]
     assert representation["files"] == f"imageFrame1006.{output_format}"
     return tmp_path / representation["files"]
 
@@ -753,10 +757,6 @@ def test_extract_frame_thumbnail_source(make_shot, pixel_average, tmp_path):
 
 def test_frame_thumbnail_made_by_ayon_core(make_shot, tmp_path):
     """ayon-core's 'ExtractThumbnailFromSource' makes the thumbnail."""
-    import importlib.util
-
-    import ayon_core
-
     item = make_shot(source_in=20, source_out=69)
     instance = _extract_instance(item, 5, tmp_path)
     instance.context.data.update(
@@ -767,22 +767,15 @@ def test_frame_thumbnail_made_by_ayon_core(make_shot, tmp_path):
             "cleanupFullPaths": [],
         }
     )
-    path = os.path.join(
-        os.path.dirname(ayon_core.__file__),
-        "plugins",
-        "publish",
-        "extract_thumbnail_from_source.py",
+    plugin_class = _core_publish_plugin(
+        "extract_thumbnail_from_source.py", "ExtractThumbnailFromSource"
     )
-    spec = importlib.util.spec_from_file_location("_core_thumbnail", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    plugin_class = module.ExtractThumbnailFromSource
     # Runs after the frame is extracted
     extract_frames = load_publish_plugin("extract_frames.py", "ExtractFrames")
     assert plugin_class.order > extract_frames.order
     plugin_class().process(instance)
 
-    image, thumbnail = instance.data["representations"]
+    image, _webreview, thumbnail = instance.data["representations"]
     assert thumbnail["name"] == "thumbnail"
     assert thumbnail["thumbnail"] is True
     # Not published as a representation of the image product
@@ -834,3 +827,76 @@ def test_extract_frame_of_movie(
     output = _extract(item, 5, "exr", tmp_path)
 
     assert movie_frame(output) == 25
+
+
+class _Anatomy:
+    @staticmethod
+    def fill_root(path):
+        return path
+
+
+def _core_publish_plugin(filename, class_name):
+    import importlib.util
+
+    import ayon_core
+
+    path = os.path.join(
+        os.path.dirname(ayon_core.__file__), "plugins", "publish", filename
+    )
+    spec = importlib.util.spec_from_file_location(f"_core_{class_name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, class_name)
+
+
+def test_frame_thumbnail_is_webreview(make_shot, tmp_path):
+    """The thumbnail image is the version's reviewable on the server."""
+    item = make_shot(source_in=20, source_out=69)
+    instance = _extract_instance(item, 5, tmp_path)
+
+    (webreview,) = [
+        repre
+        for repre in instance.data["representations"]
+        if repre["name"] == "webreview"
+    ]
+    assert webreview["files"] == "imageFrame1006_thumbnail_source.png"
+    # Uploaded, not published as a file of the image product
+    assert webreview["tags"] == ["webreview", "delete"]
+
+    instance.context.data["anatomy"] = _Anatomy()
+    review_plugin = _core_publish_plugin(
+        "integrate_review.py", "IntegrateAYONReview"
+    )
+    (upload,) = review_plugin()._collect_uploads("version-id", instance)
+    assert upload.path == instance.data["thumbnailSource"]
+    assert upload.content_type == "image/png"
+
+
+def test_exr_frame_without_clip_thumbnail_has_no_webreview(
+    make_shot, monkeypatch, tmp_path
+):
+    """The server does not preview EXR: no reviewable without a clip
+    thumbnail, the thumbnail is still made from the image."""
+    item = make_shot(source_in=20, source_out=69)
+    plugin_class = load_publish_plugin("extract_frames.py", "ExtractFrames")
+    monkeypatch.setattr(
+        plugin_class, "_save_clip_thumbnail", lambda *_args: None
+    )
+    context = pyblish.api.Context()
+    instance = context.create_instance("imageFrame1006")
+    instance.data.update(
+        {
+            "productName": "imageFrame1006",
+            "trackItem": item,
+            "sequenceFrame": 5,
+            "format": "exr",
+            "stagingDir": str(tmp_path),
+        }
+    )
+
+    plugin_class().process(instance)
+
+    assert [repre["name"] for repre in instance.data["representations"]] == [
+        "exr"
+    ]
+    assert instance.data["thumbnailSource"].endswith("imageFrame1006.exr")
