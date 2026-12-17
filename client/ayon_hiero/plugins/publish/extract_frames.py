@@ -1,4 +1,6 @@
+import math
 import os
+
 import pyblish.api
 
 from ayon_core.lib import (
@@ -7,12 +9,56 @@ from ayon_core.lib import (
 )
 from ayon_core.pipeline import PublishError, publish
 
+from ayon_hiero.api import lib
+
+
+def get_time_warps(track_item, sequence_frame):
+    """Enabled 'TimeWarp' soft effects of a clip at a frame of the sequence.
+
+    The effects linked to the clip, or to no clip, on the clip's track.
+    """
+    import hiero.core
+
+    time_warps = []
+    for effect in lib.flatten(track_item.parent().subTrackItems()):
+        if not isinstance(effect, hiero.core.EffectTrackItem):
+            continue
+        if not effect.isEnabled() or "TimeWarp" not in effect.node().Class():
+            continue
+        linked = effect.linkedItems()
+        if linked and track_item not in linked:
+            continue
+        if not effect.timelineIn() <= sequence_frame <= effect.timelineOut():
+            continue
+        time_warps.append(effect)
+    return time_warps
+
+
+def get_clip_frame(track_item, sequence_frame):
+    """Frame of the clip, counted from its first media frame, the viewer
+    shows at a frame of the sequence.
+
+    The 'lookup' curve of a 'TimeWarp' soft effect maps the frame of the
+    sequence to the frame of the sequence the clip is read at; the clip's
+    own speed is in 'mapTimelineToSource'. A frame between two is the
+    lower one, as the viewer shows it.
+    """
+    frame = float(sequence_frame)
+    for time_warp in get_time_warps(track_item, sequence_frame):
+        frame = time_warp.node()["lookup"].getValueAt(frame)
+    clip_frame = track_item.mapTimelineToSource(sequence_frame) + (
+        (frame - sequence_frame) * track_item.playbackSpeed()
+    )
+    return int(math.floor(clip_frame + 1e-6))
+
 
 class ExtractFrames(publish.Extractor):
     """Extract the frame of a 'Frame Reference' image product.
 
     The frame is read from the media of the shot's clip, at the frame of
-    the sequence the tag is on.
+    the sequence the tag is on, retimed by the clip's speed and its
+    'TimeWarp' soft effects as the viewer shows it. The other soft effects
+    are not baked, as for the plate.
 
     The thumbnail of the version is the clip's thumbnail of that frame, as
     the viewer shows it: it is given as 'thumbnailSource' to ayon-core's
@@ -41,9 +87,7 @@ class ExtractFrames(publish.Extractor):
         media_source = track_item.source().mediaSource()
         input_path = media_source.fileinfos()[0].filename()
         # Frame of the clip, counted from its first media frame
-        clip_frame = int(
-            track_item.mapTimelineToSource(instance.data["sequenceFrame"])
-        )
+        clip_frame = get_clip_frame(track_item, instance.data["sequenceFrame"])
         input_frame = clip_frame + int(media_source.startTime())
 
         args = get_oiio_tool_args("oiiotool")

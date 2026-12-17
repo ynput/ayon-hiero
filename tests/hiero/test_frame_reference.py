@@ -794,6 +794,54 @@ def test_extract_frame_of_sequence(make_shot, pixel_average, tmp_path):
     assert int(round(red * 1000)) + 1000 == 1026
 
 
+def _add_time_warp(track_item, keys, enabled=True):
+    """'TimeWarp' soft effect on the clip, its 'lookup' curve keyed at
+    (frame of the sequence, frame read) pairs."""
+    track = track_item.parent()
+    effect = track.createEffect(
+        effectType="TimeWarp", trackItem=track_item, subTrackIndex=0
+    )
+    # Linear, in place of the default identity keys at the clip ends
+    curve = " ".join(f"x{frame} {value}" for frame, value in keys)
+    effect.node()["lookup"].fromScript(f"{{curve L {curve}}}")
+    effect.setEnabled(enabled)
+    return effect
+
+
+@pytest.mark.parametrize(
+    "keys, frame, expected",
+    [
+        # Offset by 10 frames: clip frame 35, media frame 1036
+        (((0, 10), (49, 59)), 5, 1036),
+        # Half speed: clip frame 22.5 is read as 22, media frame 1023
+        (((0, 0), (50, 25)), 5, 1023),
+    ],
+)
+def test_extract_frame_with_time_warp(
+    make_shot, pixel_average, tmp_path, keys, frame, expected
+):
+    """The frame the viewer shows through a 'TimeWarp' soft effect."""
+    item = make_shot(source_in=20, source_out=69)
+    _add_time_warp(item, keys)
+
+    output = _extract(item, frame, "exr", tmp_path)
+
+    red = pixel_average(output)[0] ** (1 / 0.45)
+    assert int(round(red * 1000)) + 1000 == expected
+
+
+def test_extract_frame_ignores_disabled_time_warp(
+    make_shot, pixel_average, tmp_path
+):
+    item = make_shot(source_in=20, source_out=69)
+    _add_time_warp(item, ((0, 10), (49, 59)), enabled=False)
+
+    output = _extract(item, 5, "exr", tmp_path)
+
+    red = pixel_average(output)[0] ** (1 / 0.45)
+    assert int(round(red * 1000)) + 1000 == 1026
+
+
 def test_extract_frame_of_still(make_shot, oiiotool, pixel_average, tmp_path):
     still = tmp_path / "matte.png"
     subprocess.run(
