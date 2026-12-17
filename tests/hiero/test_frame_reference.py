@@ -90,6 +90,18 @@ def make_frame_creator(context, settings=None):
     return creator
 
 
+def make_playhead_creator(context, monkeypatch, frame):
+    """The visible creator, with the viewer's playhead on a frame."""
+    from ayon_hiero.plugins.create import create_frame_reference
+
+    monkeypatch.setattr(
+        create_frame_reference, "get_playhead_frame", lambda _seq: frame
+    )
+    return create_frame_reference.CreateFrameReferenceAtPlayhead(
+        FRAME_SETTINGS, context
+    )
+
+
 def refresh(create_module, context=None):
     """Publisher refresh: collect all instances, then auto-create.
 
@@ -211,23 +223,60 @@ def test_tag_moved_to_another_shot(create_module, timeline):
     assert shot_names(creator) == [("sh020", "imageFrame1011")]
 
 
-def test_variant_changed_by_user_is_kept(create_module, timeline):
+def test_variant_typed_by_user_keeps_frame_number(create_module, timeline):
     track = timeline.add_track("V1")
     timeline.add_clip(track, "sh010")
     context = create_shots(create_module)
     tag = add_frame_tag(timeline.sequence, 5)
     creator = refresh(create_module, context)
     (frame,) = frames(creator)
+
+    # Typed in the publisher, which asks the creator for the product name
+    assert (
+        creator.get_product_name(
+            "ayon_tests", None, None, "matte", None, frame
+        )
+        == "imageMatte1006"
+    )
     frame["variant"] = "matte"
-    frame["productName"] = "imageMatte"
+    context.callbacks["value_changed"](
+        {"changes": [{"instance": frame, "changes": {"variant": "matte"}}]}
+    )
+    assert (frame["variant"], frame["productName"]) == (
+        "matte1006",
+        "imageMatte1006",
+    )
     creator.update_instances([(frame, None)])
 
     move_frame_tag(timeline.sequence, tag, 7)
     (frame,) = frames(refresh(create_module))
 
-    assert frame["variant"] == "matte"
-    assert frame["productName"] == "imageMatte"
+    assert frame["variant"] == "matte1008"
+    assert frame["productName"] == "imageMatte1008"
     assert frame["shotFrame"] == 1008
+
+
+@pytest.mark.parametrize(
+    "variant, shot_frame, previous_frame, expected",
+    [
+        (None, 1012, None, "frame1012"),
+        ("", 1012, None, "frame1012"),
+        ("matte", 1012, None, "matte1012"),
+        ("matte1012", 1012, 1012, "matte1012"),
+        ("matte1012", 1020, 1012, "matte1020"),
+        # Only the frame number is replaced, not other digits
+        ("v2", 1012, None, "v21012"),
+        ("1012", 1012, 1012, "10121012"),
+        # Not known yet: the publisher's preview
+        ("matte", "", None, "matte"),
+    ],
+)
+def test_frame_variant(variant, shot_frame, previous_frame, expected):
+    from ayon_hiero.plugins.create.create_frame_reference import (
+        get_frame_variant,
+    )
+
+    assert get_frame_variant(variant, shot_frame, previous_frame) == expected
 
 
 def test_copied_tag_gets_own_instance(create_module, timeline):
@@ -394,8 +443,159 @@ def test_project_frame_main_tag_is_renamed(timeline, monkeypatch):
 # --- Publish ---
 
 
+def test_create_at_playhead(create_module, timeline, monkeypatch):
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010", timeline_in=0, duration=50)
+    context = create_shots(create_module)
+    frame_creator = make_frame_creator(context)
+    creator = make_playhead_creator(context, monkeypatch, 11)
+
+    # The publisher's preview of the product name
+    assert (
+        creator.get_product_name("ayon_tests", None, None, "frame")
+        == "imageFrame1012"
+    )
+    creator.create("imageFrame", {"variant": "frame"}, {})
+    make_playhead_creator(context, monkeypatch, 20).create(
+        "imageMatte", {"variant": "matte"}, {}
+    )
+
+    assert shot_names(frame_creator) == [
+        ("sh010", "imageFrame1012"),
+        ("sh010", "imageMatte1021"),
+    ]
+    # Tagged like by hand, so the next refresh keeps them
+    tagged = sorted(
+        int(tag.inTime())
+        for tag in timeline.sequence.tags()
+        if tags.is_frame_reference_tag(tag)
+    )
+    assert tagged == [11, 20]
+    assert shot_names(refresh(create_module)) == [
+        ("sh010", "imageFrame1012"),
+        ("sh010", "imageMatte1021"),
+    ]
+
+
+def test_create_at_playhead_needs_free_shot_frame(
+    create_module, timeline, monkeypatch
+):
+    from ayon_core.pipeline.create import CreatorError
+
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010", timeline_in=0, duration=50)
+    context = create_shots(create_module)
+    make_frame_creator(context)
+
+    with pytest.raises(CreatorError, match="No shot clip"):
+        make_playhead_creator(context, monkeypatch, 70).create(
+            "imageFrame", {"variant": "frame"}, {}
+        )
+    with pytest.raises(CreatorError, match="viewer"):
+        make_playhead_creator(context, monkeypatch, None).create(
+            "imageFrame", {"variant": "frame"}, {}
+        )
+    add_frame_tag(timeline.sequence, 11)
+    with pytest.raises(CreatorError, match="tag already"):
+        make_playhead_creator(context, monkeypatch, 11).create(
+            "imageFrame", {"variant": "frame"}, {}
+        )
+
+
+def test_playhead_frame_of_viewer(timeline):
+    import hiero.ui
+    from ayon_hiero.plugins.create.create_frame_reference import (
+        get_playhead_frame,
+    )
+
+    track = timeline.add_track("V1")
+    timeline.add_clip(track, "sh010", timeline_in=0, duration=50)
+    hiero.ui.openInViewer(timeline.sequence)
+    viewer = hiero.ui.currentViewer()
+    if viewer is None:
+        pytest.skip("No viewer in this Hiero session")
+    viewer.setTime(17)
+    assert get_playhead_frame(timeline.sequence) == 17
+
+    # Frames of the timeline, as the tags have, not timecode frames
+    timeline.sequence.setTimecodeStart(86400)
+    viewer.setTime(17)
+    assert get_playhead_frame(timeline.sequence) == 17
+
+
+def test_settings_disable_both_creators(create_module, timeline):
+    from ayon_hiero.plugins.create.create_frame_reference import (
+        CreateFrameReferenceAtPlayhead,
+    )
+
+    settings = dict(FRAME_SETTINGS)
+    settings["hiero"] = {
+        "create": {"CreateFrameReference": {"enabled": False}}
+    }
+    context = create_shots(create_module)
+
+    assert make_frame_creator(context).enabled
+    assert not make_frame_creator(context, settings).enabled
+    assert CreateFrameReferenceAtPlayhead(FRAME_SETTINGS, context).enabled
+    assert not CreateFrameReferenceAtPlayhead(settings, context).enabled
+
+
+def test_frame_task_from_settings(create_module, timeline):
+    track = timeline.add_track("V1")
+    item = timeline.add_clip(track, "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    add_task_tag(item, "paint", "Paint")
+    context = create_shots(create_module, COMP_AND_EDIT)
+    add_frame_tag(timeline.sequence, 5)
+    settings = dict(FRAME_SETTINGS)
+    task_assignment = dict(COMP_AND_EDIT)
+    task_assignment["default_tasks"] = list(COMP_AND_EDIT["default_tasks"]) + [
+        {"product_base_type": "image", "default_task": "paint"}
+    ]
+    settings["hiero"] = {
+        "create": {"CreateShotClip": {"task_assignment": task_assignment}}
+    }
+
+    creator = make_frame_creator(context, settings)
+    creator.collect_instances()
+    creator.create()
+
+    (frame,) = frames(creator)
+    assert frame["creator_attributes"]["task"] == "paint"
+    (task_def,) = creator.get_attr_defs_for_instance(frame)
+    assert [item["value"] for item in task_def.items] == [
+        "",
+        "compositing",
+        "paint",
+    ]
+
+
+def test_frame_task_from_plate_and_kept(create_module, timeline):
+    """Without a default task of its own, a new frame takes the plate's
+    task; the task then picked on the frame is kept."""
+    track = timeline.add_track("V1")
+    item = timeline.add_clip(track, "sh010")
+    add_task_tag(item, "compositing", "Compositing")
+    add_task_tag(item, "paint", "Paint")
+    context = create_shots(create_module, COMP_AND_EDIT)
+    add_frame_tag(timeline.sequence, 5)
+    creator = refresh(create_module, context)
+    (frame,) = frames(creator)
+    assert frame["creator_attributes"]["task"] == "compositing"
+
+    frame["creator_attributes"]["task"] = "paint"
+    creator.update_instances([(frame, None)])
+
+    (frame,) = frames(refresh(create_module))
+    assert frame["creator_attributes"]["task"] == "paint"
+
+
 def _publish_frame(
-    create_module, timeline, disabled_plate=False, shot_folder=None
+    create_module,
+    timeline,
+    disabled_plate=False,
+    shot_folder=None,
+    frame_task=False,
 ):
     """Publish collection of a frame of a clip with too little media
     for the head handle, and the task tag preselected for the plate."""
@@ -409,6 +609,14 @@ def _publish_frame(
     refresh(create_module, context)
 
     publish_context = _publish_context(context)
+    if frame_task is not False:
+        # Picked in the publisher, None: made without a task
+        for instance in publish_context:
+            if instance.data["creator_identifier"] == FRAME_ID:
+                creator_attributes = instance.data["creator_attributes"]
+                creator_attributes.pop("task")
+                if frame_task is not None:
+                    creator_attributes["task"] = frame_task
     if disabled_plate:
         for instance in list(publish_context):
             if instance.data["creator_identifier"] == PLATE_ID:
@@ -450,6 +658,20 @@ def test_publish_frame_in_shot_with_plate_task(create_module, timeline):
 
 def test_publish_frame_with_disabled_plate(create_module, timeline):
     _, _, frame = _publish_frame(create_module, timeline, disabled_plate=True)
+
+    assert frame.data["task"] == "compositing"
+
+
+def test_publish_frame_with_own_task(create_module, timeline):
+    _, _, frame = _publish_frame(create_module, timeline, frame_task="")
+
+    # Picked 'no task': published to the shot folder only
+    assert frame.data["task"] is None
+
+
+def test_publish_frame_made_without_task(create_module, timeline):
+    """A frame made before the frames had a task takes the plate's."""
+    _, _, frame = _publish_frame(create_module, timeline, frame_task=None)
 
     assert frame.data["task"] == "compositing"
 
