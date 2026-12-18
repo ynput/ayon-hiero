@@ -2,6 +2,8 @@ import collections
 import copy
 import json
 
+import ayon_api
+
 from ayon_hiero.api import constants, plugin, lib, tags, task_assignment
 
 from ayon_core.lib import (
@@ -42,6 +44,26 @@ def _get_clip_tasks(shot_track_item):
         return {}
     # The tags 'CollectShot' gives 'CollectClipTagTasks'
     return tags.get_tasks_from_tags(lib.get_track_item_tags(shot_track_item))
+
+
+def _get_server_tasks(project_name, folder_paths):
+    """Tasks the shots already have on the server, in one query.
+
+    Returns:
+        dict[str, dict[str, dict[str, str]]]: Task data ('{"type": ...}')
+            by name, by folder path.
+    """
+    if not folder_paths:
+        return {}
+    tasks_by_path = ayon_api.get_tasks_by_folder_paths(
+        project_name, folder_paths, fields={"name", "taskType"}
+    )
+    return {
+        folder_path: {
+            task["name"]: {"type": task["taskType"]} for task in tasks
+        }
+        for folder_path, tasks in tasks_by_path.items()
+    }
 
 
 # Shot attributes
@@ -134,20 +156,22 @@ class _HieroInstanceCreator(plugin.HiddenHieroCreator):
             )
         super()._add_instance_to_context(instance)
 
-    def create(self, instance_data, track_item=None):
+    def create(self, instance_data, track_item=None, server_tasks=None):
         """Return a new CreateInstance for new shot from Hiero.
 
         Args:
             instance_data (dict): global data from original instance
             track_item (Optional[hiero.core.TrackItem]): Clip of the
                 instance, set before its attribute definitions are made.
+            server_tasks (Optional[dict[str, dict]]): Tasks the shot
+                already has on the server.
 
         Return:
             CreatedInstance: The created instance object for the new shot.
         """
         instance_data["newHierarchyIntegration"] = True
         product_type = instance_data.get("productType")
-        transient_data = {}
+        transient_data = {"server_tasks": server_tasks}
         if track_item is not None:
             transient_data["track_item"] = track_item
         new_instance = CreatedInstance(
@@ -335,11 +359,14 @@ class _HieroInstanceClipCreatorBase(_HieroInstanceCreator):
     def _get_task_attr_def(self, instance):
         creator_attributes = instance.get("creator_attributes") or {}
         current_task = creator_attributes.get("task")
-        tasks = _get_clip_tasks(self._get_shot_track_item(instance))
+        tasks = {
+            **(instance.transient_data.get("server_tasks") or {}),
+            **_get_clip_tasks(self._get_shot_track_item(instance)),
+        }
         tooltip = (
             "Task the product is published to. Without a task it is"
             " published to the shot folder only. The tasks are the task"
-            " tags on the shot's clip."
+            " tags on the shot's clip and the tasks the shot already has."
         )
         if not tasks:
             tooltip += (
@@ -719,6 +746,8 @@ OTIO file.
         all_shot_instances = {}
         # Clip of each shot, its task tags are the tasks of the shot
         shot_track_items = {}
+        # Tasks the shots already have on the server, one query per shot
+        server_tasks_by_path = {}
         vertical_clip_match = {}
         vertical_clip_used = {}
 
@@ -761,6 +790,10 @@ OTIO file.
             shot_folder_path = _instance_data["folderPath"]
             shot_instances = all_shot_instances.setdefault(
                 shot_folder_path, {})
+            if shot_folder_path not in server_tasks_by_path:
+                server_tasks_by_path.update(
+                    _get_server_tasks(self.project_name, [shot_folder_path])
+                )
 
             # desable shot creator if heroTrack is not enabled
             all_creators[shot_creator_id] = _instance_data.get(
@@ -876,7 +909,10 @@ OTIO file.
                     )
 
                 instance = creator.create(
-                    sub_instance_data, track_item=track_item)
+                    sub_instance_data,
+                    track_item=track_item,
+                    server_tasks=server_tasks_by_path.get(shot_folder_path),
+                )
                 self._add_instance_to_context(instance)
                 instance_data_to_store = instance.data_to_store()
                 shot_instances[creator_id] = instance_data_to_store
@@ -894,13 +930,15 @@ OTIO file.
         return instances
 
     def _create_and_add_instance(self, data, creator_id,
-            track_item, instances):
+            track_item, instances, server_tasks=None):
         """
         Args:
             data (dict): The data to re-recreate the instance from.
             creator_id (str): The creator id to use.
             track_item (obj): The associated track item.
             instances (list): Result instance container.
+            server_tasks (Optional[dict[str, dict]]): Tasks the shot
+                already has on the server.
 
         Returns:
             CreatedInstance: The newly created instance.
@@ -914,7 +952,11 @@ OTIO file.
             )
 
         creator = self.create_context.creators[creator_id]
-        instance = creator.create(data, track_item=track_item)
+        instance = creator.create(
+            data,
+            track_item=track_item,
+            server_tasks=server_tasks
+        )
         self._add_instance_to_context(instance)
         instances.append(instance)
         return instance
@@ -1155,9 +1197,22 @@ OTIO file.
         stored_instances.sort(
             key=lambda item: item[0] != shot_creator_id
         )
+        tasks_by_path = _get_server_tasks(
+            self.project_name,
+            {
+                data["folderPath"]
+                for _, data, _ in stored_instances
+                if data.get("folderPath")
+            },
+        )
         for creator_id, data, track_item in stored_instances:
             self._create_and_add_instance(
-                data, creator_id, track_item, instances)
+                data,
+                creator_id,
+                track_item,
+                instances,
+                tasks_by_path.get(data.get("folderPath")),
+            )
 
         if restrict_to_selection:
             # Ensure that parent shot instance are enabled.
