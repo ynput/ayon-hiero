@@ -1,6 +1,6 @@
 """Image products of the 'Frame Reference' tags on the timeline."""
 
-from ayon_core.lib import EnumDef, MaterialSymbolsIcon
+from ayon_core.lib import EnumDef, MaterialSymbolsIcon, UILabelDef
 from ayon_core.pipeline.create import (
     AutoCreator,
     CreatedInstance,
@@ -35,6 +35,22 @@ named by the frame of the shot: the variant is followed by the frame
 number, 'frame' makes 'imageFrame1012', 'matte' makes 'imageMatte1012'.
 It follows its tag and shot on each refresh. Removing the instance
 removes its tag from the timeline.
+"""
+
+# Shown in the options of the 'Frame Reference' creator of the publisher
+WORKFLOW = """**How it works**
+
+Move the viewer's playhead over a clip created as a shot and press
+**Create**: the frame under the playhead gets a *Frame Reference* tag and
+is published as an image product of the topmost shot under it.
+
+The variant is followed by the frame of the shot: *frame* makes
+*imageFrame1012*, *matte* makes *imageMatte1012*.
+
+**Interactively:** drop the *Frame Reference* tag from the Tags panel
+on the viewer over a shot clip and pick **Tag this frame**.
+
+Removing the instance removes its tag from the timeline.
 """
 
 # Key of the instance data in the json metadata of the tag
@@ -637,6 +653,10 @@ class CreateFrameReferenceAtPlayhead(Creator):
     default_variant = DEFAULT_VARIANT
     default_variants = [DEFAULT_VARIANT]
     create_allow_context_change = False
+
+    def get_pre_create_attr_defs(self):
+        # How the frame workflow works, in place of 'no options'
+        return [UILabelDef(WORKFLOW)]
 
     def get_product_name(
         self,

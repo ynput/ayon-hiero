@@ -444,6 +444,18 @@ def test_project_frame_main_tag_is_renamed(timeline, monkeypatch):
 # --- Publish ---
 
 
+def test_playhead_creator_explains_workflow(
+    create_module, timeline, monkeypatch
+):
+    """The options of the creator tell how to add frames, both ways."""
+    context = create_shots(create_module)
+    creator = make_playhead_creator(context, monkeypatch, None)
+    (label,) = creator.get_pre_create_attr_defs()
+    assert label.type == "label"
+    assert "playhead" in label.label
+    assert "Tag this frame" in label.label
+
+
 def test_create_at_playhead(create_module, timeline, monkeypatch):
     track = timeline.add_track("V1")
     timeline.add_clip(track, "sh010", timeline_in=0, duration=50)
