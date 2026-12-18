@@ -1,4 +1,5 @@
-"""Task of the clip products: plate, audio and the effects of a plate.
+"""Task of the clip products: plate, audio, the effects of a plate and
+the frame references of a shot.
 
 A clip product is published to a task of its shot or, without a task, to
 the shot folder only. The tasks it can use are the task tags dropped on

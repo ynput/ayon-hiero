@@ -9,7 +9,7 @@ from ayon_core.pipeline.publish import (
 
 
 class ValidateClipTask(pyblish.api.InstancePlugin):
-    """Validate the task of a plate, audio or effect is a task of its shot.
+    """Validate the task of a plate, audio, effect or frame is a shot task.
 
     The task is picked in the creator from the task tags on the shot's
     clip. The task tag may have been removed from the clip since; a task
@@ -18,7 +18,7 @@ class ValidateClipTask(pyblish.api.InstancePlugin):
 
     order = ValidateContentsOrder
     hosts = ["hiero"]
-    families = ["plate", "audio", "effect"]
+    families = ["plate", "audio", "effect", "frame"]
     label = "Validate Clip Task"
 
     def process(self, instance):

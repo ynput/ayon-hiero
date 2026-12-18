@@ -8,6 +8,7 @@ def _clip_product_base_types_enum():
     return [
         {"value": "plate", "label": "Plate (and its effects)"},
         {"value": "audio", "label": "Audio"},
+        {"value": "image", "label": "Image (Frame Reference)"},
     ]
 
 
@@ -38,14 +39,16 @@ class DefaultTaskModel(BaseSettingsModel):
 
 
 class TaskAssignmentModel(BaseSettingsModel):
-    """Task preselected for new plate and audio products.
+    """Task preselected for new plate, audio and frame reference products.
 
-    A plate or audio product can be published to a task of its shot: one
-    of the task tags dropped on the shot's clip, offered in the product's
-    'Task' attribute. With this enabled, the default task of the product
-    base type is preselected when the clip is created. A task the user
-    picks is kept. Otherwise no task is preselected and the product is
-    published to the shot folder unless a task is picked.
+    A plate, audio or frame reference (image) product can be published to
+    a task of its shot: one of the task tags dropped on the shot's clip,
+    offered in the product's 'Task' attribute. With this enabled, the
+    default task of the product base type is preselected when the product
+    is created. A task the user picks is kept. Otherwise no task is
+    preselected and the product is published to the shot folder unless a
+    task is picked; a frame reference without its own default task takes
+    the task of the shot's plate.
     """
 
     _isGroup = True
@@ -148,10 +151,26 @@ class CollectShotClipInstancesModels(BaseSettingsModel):
     )
 
 
+class CreateFrameReferenceModel(BaseSettingsModel):
+    """Image products of the frames tagged 'Frame Reference'.
+
+    A 'Frame Reference' tag on a frame above a shot clip publishes that
+    frame as an image product of the shot. Disabled, the tags are not
+    looked for, and the creator is not offered in the publisher.
+    """
+
+    enabled: bool = SettingsField(True, title="Enabled")
+
+
 class CreatorPluginsSettings(BaseSettingsModel):
     CreateShotClip: CreateShotClipModels = SettingsField(
         default_factory=CreateShotClipModels,
         title="Create Shot Clip"
+    )
+
+    CreateFrameReference: CreateFrameReferenceModel = SettingsField(
+        default_factory=CreateFrameReferenceModel,
+        title="Create Frame Reference",
     )
 
     CollectShotClip: CollectShotClipInstancesModels = SettingsField(
@@ -181,6 +200,9 @@ DEFAULT_CREATE_SETTINGS = {
                 "enabled": False,
                 "default_tasks": [],
             },
-        }
+        },
+        "CreateFrameReference": {
+            "enabled": True,
+        },
     }
 }
